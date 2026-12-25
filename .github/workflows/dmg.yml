@@ -1,4 +1,4 @@
-# A cada mudanca: testa o motor, compila no Mac do GitHub e publica o .dmg em Releases.
+# A cada mudanca: testa e compila no Mac do GitHub. So publica versao quando a mensagem do commit tem [publicar].
 name: Gerar DMG
 on:
   push:
@@ -33,4 +33,5 @@ jobs:
           bash fazer_dmg.sh "$APP" "MesaPA-$VERSAO.dmg"
           ditto -c -k --keepParent "$APP" "MesaPA-$VERSAO.zip"
       - name: Publicar
+        if: contains(github.event.head_commit.message, '[publicar]')
         run: gh release create "v$VERSAO" "MesaPA-$VERSAO.dmg" "MesaPA-$VERSAO.zip" --target "$GITHUB_SHA" --title "Mesa PA $VERSAO" --notes "$(git log -1 --pretty=%B)"
