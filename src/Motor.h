@@ -1,0 +1,385 @@
+// Motor de audio da mesa. Nao depende de tela nem de JUCE, para poder ser testado sozinho.
+// Regra: a thread de audio nunca aloca memoria, nunca espera trava e nunca apaga objetos.
+#pragma once
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace motor
+{
+constexpr int kBlocoMax = 2048;
+constexpr int kAnel = 32768;                       // potencia de 2
+constexpr int kAtrasoMax = kAnel - kBlocoMax - 1;
+
+struct Processador                                  // um plugin (ou um teste)
+{
+    virtual ~Processador() = default;
+    virtual void preparar (double sr, int blocoMax) = 0;
+    virtual void processar (float* l, float* r, int n) = 0;
+    virtual int  latencia() const = 0;
+};
+
+class Atraso                                        // atraso estereo; troca de tempo sem estalo
+{
+public:
+    Atraso() : l (kAnel), r (kAnel) {}
+    void limpar() { std::fill (l.begin(), l.end(), 0.f); std::fill (r.begin(), r.end(), 0.f); }
+    void gravar (const float* a, const float* b, int n)
+    {
+        for (int i = 0; i < n; ++i) { l[(size_t) ((pos + i) & m)] = a[i]; r[(size_t) ((pos + i) & m)] = b[i]; }
+    }
+    void ler (float* a, float* b, int n, int d, int& atual) const
+    {
+        d = std::clamp (d, 0, kAtrasoMax);
+        const int v = atual < 0 ? d : atual;
+        for (int i = 0; i < n; ++i)
+        {
+            const auto p = (size_t) ((pos + i - d) & m);
+            a[i] = l[p]; b[i] = r[p];
+            if (v != d)
+            {
+                const auto q = (size_t) ((pos + i - v) & m);
+                const float t = (float) (i + 1) / (float) n;
+                a[i] = l[q] + (a[i] - l[q]) * t;  b[i] = r[q] + (b[i] - r[q]) * t;
+            }
+        }
+        atual = d;
+    }
+    void avancar (int n) { pos = (pos + n) & m; }
+private:
+    static constexpr int m = kAnel - 1;
+    std::vector<float> l, r;
+    int pos = 0;
+};
+
+struct Insert
+{
+    std::unique_ptr<Processador> proc;
+    std::atomic<bool> ligado { true }, falhou { false };
+    // so a thread de audio:
+    Atraso seco; int atual = -1;
+    float mistura = 1.f;
+    std::vector<float> sl = std::vector<float> (kBlocoMax), sr = std::vector<float> (kBlocoMax);
+
+    void processar (float* l, float* r, int n, int lat)
+    {
+        seco.gravar (l, r, n);
+        seco.ler (sl.data(), sr.data(), n, lat, atual);
+        seco.avancar (n);
+        if (falhou.load (std::memory_order_relaxed)) { copiarSeco (l, r, n); mistura = 0.f; return; }
+
+        bool ok = true;
+        try { proc->processar (l, r, n); } catch (...) { ok = false; }
+        if (ok)
+        {
+            // valor invalido ou absurdo (> +40 dBFS) = plugin quebrado
+            for (int i = 0; i < n; ++i)
+                if (! (std::abs (l[i]) < 100.f && std::abs (r[i]) < 100.f)) { ok = false; break; }
+        }
+        if (! ok) { falhou = true; copiarSeco (l, r, n); mistura = 0.f; return; }
+
+        const float alvo = ligado.load (std::memory_order_relaxed) ? 1.f : 0.f;
+        if (mistura == 1.f && alvo == 1.f) return;
+        const float ini = mistura;
+        const float fim = alvo > ini ? std::min (alvo, ini + (float) n / 480.f) : std::max (alvo, ini - (float) n / 480.f);
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = ini + (fim - ini) * (float) (i + 1) / (float) n;
+            l[i] = sl[(size_t) i] + (l[i] - sl[(size_t) i]) * g;
+            r[i] = sr[(size_t) i] + (r[i] - sr[(size_t) i]) * g;
+        }
+        mistura = fim;
+    }
+private:
+    void copiarSeco (float* l, float* r, int n) { std::copy_n (sl.data(), n, l); std::copy_n (sr.data(), n, r); }
+};
+
+enum class Tipo { canal, bus, master, fx, matriz, dca };
+
+struct Medidor
+{
+    std::atomic<float> pico { 0.f };
+    void anotar (float v) { float a = pico.load (std::memory_order_relaxed);
+                            while (v > a && ! pico.compare_exchange_weak (a, v, std::memory_order_relaxed)) {} }
+    float pegar() { return pico.exchange (0.f, std::memory_order_relaxed); }
+};
+
+struct Envio                                        // ligacao de uma faixa para outra
+{
+    int destino = 0;                                // so a tela
+    std::atomic<float> nivel { 0.f }; std::atomic<bool> pre { false };
+    float gL = 0.f, gR = 0.f; int atual = -1;       // so o audio
+};
+
+constexpr int kDcas = 10;
+struct Faixa
+{
+    int id = 0; Tipo tipo = Tipo::canal;
+    // so a thread da tela:
+    std::string nome; int saida = 0;                // destino principal; 0 = P.A.; -1 = nenhum
+    std::vector<std::shared_ptr<Insert>> inserts;
+    std::vector<std::shared_ptr<Envio>> envios;
+    std::shared_ptr<Envio> principal = std::make_shared<Envio>();
+    float vis[4] {}, seg = 0; unsigned tSeg = 0;    // niveis ja lidos para desenhar
+    // tela escreve, audio le:
+    std::atomic<float> trim { 1.f }, fader { 1.f }, pan { 0.f };
+    std::atomic<bool> mudo { false }, fase { false }, usarAuto { true };
+    std::atomic<unsigned> dcas { 0 };
+    std::atomic<int> saidaFis { -1 };               // P.A. e matrizes: primeiro canal fisico do par
+    std::atomic<float> alvoDb { -12.f };            // AutoTrim: pico desejado depois do trim
+    std::atomic<int> entradaL { -1 }, entradaR { -1 };
+    Medidor bruto, entrada[2], saidaM[2];
+    // so a thread de audio:
+    std::vector<float> l = std::vector<float> (kBlocoMax), r = std::vector<float> (kBlocoMax);
+    Atraso anel; float gTrim = 1.f, gL = 0.f, gR = 0.f; long long visto = -10;
+};
+using FaixaPtr = std::shared_ptr<Faixa>;
+
+class Motor
+{
+public:
+    Motor()
+    {
+        master = nova (0, Tipo::master, "P.A."); master->saidaFis = 0;
+        for (int i = 0; i < kDcas; ++i) dca[(size_t) i] = nova (401 + i, Tipo::dca, "DCA " + std::to_string (i + 1));
+        publicar();
+    }
+    ~Motor() { delete pendente.exchange (nullptr); delete aposentado.exchange (nullptr); delete corrente; }
+
+    // ---------- thread da tela ----------
+    FaixaPtr adicionar (Tipo t, std::string nome, int id = 0)
+    {
+        if (id <= 0) id = proximo;
+        proximo = std::max (proximo, id + 1);
+        auto f = nova (id, t, std::move (nome)); faixas.push_back (f); publicar(); return f;
+    }
+    void remover (int id)
+    {
+        auto f = achar (id); if (! f || f == master || f->tipo == Tipo::dca) return;
+        for (auto& x : faixas) if (x->saida == id) x->saida = f->saida;   // quem entrava nele segue adiante
+        faixas.erase (std::remove (faixas.begin(), faixas.end(), f), faixas.end());
+        auto tira = [id] (Faixa& x) { x.envios.erase (std::remove_if (x.envios.begin(), x.envios.end(), [id] (auto& e) { return e->destino == id; }), x.envios.end()); };
+        for (auto& x : faixas) tira (*x);
+        tira (*master); publicar();
+    }
+    void limpar()
+    {
+        faixas.clear(); proximo = 1; master->inserts.clear(); master->envios.clear(); master->fader = 1.f; master->trim = 1.f; master->pan = 0.f; master->mudo = false; master->saidaFis = 0;
+        for (int i = 0; i < kDcas; ++i) { auto& d = *dca[(size_t) i]; d.fader = 1.f; d.mudo = false; d.nome = "DCA " + std::to_string (i + 1); }
+        publicar();
+    }
+    FaixaPtr achar (int id) const
+    {
+        if (id == 0) return master;
+        for (auto& d : dca) if (d->id == id) return d;
+        for (auto& f : faixas) if (f->id == id) return f;
+        return {};
+    }
+    bool alcanca (int de, int para) const            // existe caminho de -> para?
+    {
+        std::vector<int> pilha { de }, vistos;
+        while (! pilha.empty())
+        {
+            const int x = pilha.back(); pilha.pop_back(); if (x == para) return true;
+            if (std::find (vistos.begin(), vistos.end(), x) != vistos.end()) continue;
+            vistos.push_back (x); auto f = achar (x); if (! f) continue;
+            if (f != master && f->tipo != Tipo::matriz && f->saida >= 0) pilha.push_back (f->saida);
+            for (auto& e : f->envios) pilha.push_back (e->destino);
+        }
+        return false;
+    }
+    bool podeSair (int de, int para) const
+    {
+        auto o = achar (de), d = achar (para);
+        return o && d && (o->tipo == Tipo::canal || o->tipo == Tipo::bus || o->tipo == Tipo::fx) && (d->tipo == Tipo::bus || d == master) && ! alcanca (para, de);
+    }
+    bool podeEnviar (int de, int para) const
+    {
+        auto o = achar (de), d = achar (para);
+        if (! o || ! d || o->tipo == Tipo::matriz || o->tipo == Tipo::dca) return false;
+        if (o == master ? d->tipo != Tipo::matriz : (d->tipo != Tipo::bus && d->tipo != Tipo::fx && d->tipo != Tipo::matriz)) return false;
+        return ! alcanca (para, de);
+    }
+    bool definirSaida (int de, int para)             // para = -1: so pelos envios
+    {
+        if (para != -1 && ! podeSair (de, para)) return false;
+        auto f = achar (de); if (! f || f == master) return false;
+        f->saida = para; publicar(); return true;
+    }
+    void definirEntrada (Faixa& f, int l, int r = -1) { f.entradaL = l; f.entradaR = r; publicar(); }
+    std::shared_ptr<Envio> envio (int de, int para, bool criar)
+    {
+        auto f = achar (de); if (! f) return {};
+        for (auto& e : f->envios) if (e->destino == para) return e;
+        if (! criar || ! podeEnviar (de, para)) return {};
+        auto e = std::make_shared<Envio>(); e->destino = para; f->envios.push_back (e); publicar(); return e;
+    }
+    void tirarEnvio (int de, int para)
+    {
+        auto f = achar (de); if (! f) return;
+        f->envios.erase (std::remove_if (f->envios.begin(), f->envios.end(), [para] (auto& e) { return e->destino == para; }), f->envios.end()); publicar();
+    }
+    std::shared_ptr<Insert> inserir (Faixa& f, std::unique_ptr<Processador> p)
+    {
+        auto i = std::make_shared<Insert>(); p->preparar (sr, bloco); i->proc = std::move (p);
+        f.inserts.push_back (i); publicar(); return i;
+    }
+    void tirarInsert (Faixa& f, const std::shared_ptr<Insert>& i)
+    {
+        f.inserts.erase (std::remove (f.inserts.begin(), f.inserts.end(), i), f.inserts.end()); publicar();
+    }
+    void segurar (bool s) { segurando = s; if (! s) publicar(); }   // muitas mudancas de uma vez (abrir sessao)
+
+    // refaz a ordem e a compensacao de atraso; troca sem parar o som
+    void publicar()
+    {
+        if (segurando) return;
+        recolher();
+        std::vector<FaixaPtr> todas; for (auto& f : faixas) if (f->tipo != Tipo::dca) todas.push_back (f);
+        todas.push_back (master);
+        const int q = (int) todas.size(); std::map<int, int> ix; for (int i = 0; i < q; ++i) ix[todas[(size_t) i]->id] = i;
+        struct Lig { int d; std::shared_ptr<Envio> e; };
+        std::vector<std::vector<Lig>> lig ((size_t) q); std::vector<int> grau ((size_t) q);
+        for (int i = 0; i < q; ++i)
+        {
+            auto& f = todas[(size_t) i];
+            if (f != master && f->tipo != Tipo::matriz && f->saida >= 0 && ix.count (f->saida)) lig[(size_t) i].push_back ({ ix[f->saida], f->principal });
+            for (auto& e : f->envios) if (ix.count (e->destino)) lig[(size_t) i].push_back ({ ix[e->destino], e });
+            for (auto& x : lig[(size_t) i]) grau[(size_t) x.d]++;
+        }
+        std::vector<int> ordem; for (int i = 0; i < q; ++i) if (! grau[(size_t) i]) ordem.push_back (i);
+        for (size_t i = 0; i < ordem.size(); ++i) for (auto& x : lig[(size_t) ordem[i]]) if (--grau[(size_t) x.d] == 0) ordem.push_back (x.d);
+
+        // canal sem entrada e grupo que ninguem alimenta nao gastam processador nem somam atraso
+        std::vector<char> ativo ((size_t) q); std::vector<int> chega ((size_t) q), sai ((size_t) q), pos ((size_t) q, -1);
+        for (int i = 0; i < q; ++i) ativo[(size_t) i] = todas[(size_t) i] == master || (todas[(size_t) i]->tipo == Tipo::canal && todas[(size_t) i]->entradaL >= 0);
+        auto g = std::make_unique<Grafo>(); int nl = 0;
+        for (int i : ordem)
+        {
+            if (! ativo[(size_t) i]) continue;
+            auto& f = todas[(size_t) i]; No no; no.f = f; no.ins = f->inserts; int t = chega[(size_t) i];
+            for (auto& s : no.ins) { const int x = std::clamp (s->proc->latencia(), 0, kAtrasoMax); no.lat.push_back (x); t += x; }
+            sai[(size_t) i] = t; pos[(size_t) i] = (int) g->nos.size(); ++nl;
+            for (auto& x : lig[(size_t) i]) { ativo[(size_t) x.d] = 1; if (f->tipo != Tipo::fx) chega[(size_t) x.d] = std::max (chega[(size_t) x.d], t); }   // efeito nao segura a mesa
+            g->nos.push_back (std::move (no));
+        }
+        for (int i : ordem)
+            if (pos[(size_t) i] >= 0)
+                for (auto& x : lig[(size_t) i])
+                    g->nos[(size_t) pos[(size_t) i]].lig.push_back ({ pos[(size_t) x.d], std::clamp (chega[(size_t) x.d] - sai[(size_t) i], 0, kAtrasoMax), x.e });
+        latenciaTotal = sai[(size_t) (q - 1)]; ativos = nl;
+        delete pendente.exchange (g.release(), std::memory_order_acq_rel);
+    }
+    void recolher() { delete aposentado.exchange (nullptr, std::memory_order_acq_rel); }
+    int latenciaPlugins() const { return latenciaTotal; }
+    int faixasAtivas() const { return ativos; }
+
+    // chamar so com o audio parado
+    void preparar (double taxa, int blocoMax)
+    {
+        sr = taxa; bloco = std::clamp (blocoMax, 1, kBlocoMax); abre = 0.f;
+        auto um = [this] (Faixa& f) { f.visto = -10; f.gL = f.gR = 0.f; for (auto& i : f.inserts) { i->proc->preparar (sr, bloco); i->seco.limpar(); } };
+        for (auto& f : faixas) um (*f);
+        um (*master); publicar();
+    }
+    double taxa() const { return sr; }
+
+    std::vector<FaixaPtr> faixas; FaixaPtr master; std::array<FaixaPtr, kDcas> dca;   // dca nunca troca de objeto
+
+    // ---------- thread de audio ----------
+    void processar (const float* const* in, int nIn, float* const* out, int nOut, int total)
+    {
+        if (aposentado.load (std::memory_order_acquire) == nullptr)
+            if (auto* novo = pendente.exchange (nullptr, std::memory_order_acq_rel))
+            { aposentado.store (corrente, std::memory_order_release); corrente = novo; }
+        for (int c = 0; c < nOut; ++c) if (out[c]) std::fill_n (out[c], total, 0.f);
+        if (corrente) for (int ini = 0; ini < total; ini += bloco) parte (in, nIn, out, nOut, ini, std::min (bloco, total - ini));
+    }
+
+private:
+    struct LigNo { int d, espera; std::shared_ptr<Envio> e; };
+    struct No { FaixaPtr f; std::vector<std::shared_ptr<Insert>> ins; std::vector<int> lat; std::vector<LigNo> lig; };
+    struct Grafo { std::vector<No> nos; };
+
+    static FaixaPtr nova (int id, Tipo t, std::string n)
+    { auto f = std::make_shared<Faixa>(); f->id = id; f->tipo = t; f->nome = std::move (n); return f; }
+
+    void parte (const float* const* in, int nIn, float* const* out, int nOut, int ini, int n)
+    {
+        constexpr auto rx = std::memory_order_relaxed; auto& nos = corrente->nos; ++conta;
+        const float k = 1.f - std::exp (-(float) n / (float) (sr * 0.008));   // suaviza fader em ~8 ms
+        const float abre0 = abre; abre = std::min (1.f, abre + (float) (n / (sr * 1.5)));   // o som entra em 1,5 s ao abrir
+
+        for (auto& no : nos)
+        {
+            if (no.f->visto != conta - 1) { no.f->anel.limpar(); no.f->gL = no.f->gR = 0.f; for (auto& x : no.lig) x.e->gL = x.e->gR = 0.f; }
+            no.f->visto = conta;
+            if (no.f->tipo != Tipo::canal) { std::fill_n (no.f->l.data(), n, 0.f); std::fill_n (no.f->r.data(), n, 0.f); }
+        }
+        for (auto& no : nos)
+        {
+            auto& f = *no.f; float *l = f.l.data(), *r = f.r.data();
+            if (f.tipo == Tipo::canal)
+            {
+                const int a = f.entradaL.load (rx), b = f.entradaR.load (rx);
+                auto pega = [&] (int c, float* d) { if (c >= 0 && c < nIn && in[c]) std::copy_n (in[c] + ini, n, d); else std::fill_n (d, n, 0.f); };
+                pega (a, l); if (b >= 0) pega (b, r); else std::copy_n (l, n, r);
+                float p = 0; for (int i = 0; i < n; ++i) { if (! std::isfinite (l[i])) l[i] = 0.f; if (! std::isfinite (r[i])) r[i] = 0.f; p = std::max ({ p, std::abs (l[i]), std::abs (r[i]) }); }
+                f.bruto.anotar (p);
+            }
+            const float t = f.trim.load (rx) * (f.fase.load (rx) ? -1.f : 1.f), t1 = passo (f.gTrim, t, k);
+            for (int i = 0; i < n; ++i) { const float g = f.gTrim + (t1 - f.gTrim) * (float) (i + 1) / (float) n; l[i] *= g; r[i] *= g; }
+            f.gTrim = t1; float a = 0, b = 0; picos (l, r, n, a, b); f.entrada[0].anotar (a); f.entrada[1].anotar (b);
+
+            for (size_t i = 0; i < no.ins.size(); ++i) no.ins[i]->processar (l, r, n, no.lat[i]);
+
+            float g = f.fader.load (rx); bool mudo = f.mudo.load (rx);
+            for (unsigned m = f.dcas.load (rx), i = 0; i < kDcas; ++i) if (m >> i & 1u) { g *= dca[i]->fader.load (rx); mudo |= dca[i]->mudo.load (rx); }
+            if (mudo) g = 0.f;
+            const float p = std::clamp (f.pan.load (rx), -1.f, 1.f), pL = std::min (1.f, 1.f - p), pR = std::min (1.f, 1.f + p);
+            const float gL = passo (f.gL, g * pL, k), gR = passo (f.gR, g * pR, k);
+            picos (l, r, n, a, b); f.saidaM[0].anotar (a * std::max (gL, f.gL)); f.saidaM[1].anotar (b * std::max (gR, f.gR));
+
+            if (f.tipo == Tipo::master || f.tipo == Tipo::matriz)
+            {
+                const int c = f.saidaFis.load (rx);
+                for (int i = 0; c >= 0 && i < n; ++i)
+                {
+                    const float x = (float) (i + 1) / (float) n, ab = abre0 + (abre - abre0) * x;
+                    if (c < nOut && out[c])         out[c][ini + i]     += l[i] * (f.gL + (gL - f.gL) * x) * ab;
+                    if (c + 1 < nOut && out[c + 1]) out[c + 1][ini + i] += r[i] * (f.gR + (gR - f.gR) * x) * ab;
+                }
+            }
+            f.gL = gL; f.gR = gR;
+            if (no.lig.empty()) continue;
+
+            f.anel.gravar (l, r, n);                    // guarda antes do fader: serve para envio PRE e POS
+            for (auto& x : no.lig)
+            {
+                auto& e = *x.e; const bool pr = &e == f.principal.get(), pre = ! pr && e.pre.load (rx); const float nv = mudo ? 0.f : (pr ? 1.f : e.nivel.load (rx)) * (pre ? 1.f : g);
+                const float aL = nv * (pre ? 1.f : pL), aR = nv * (pre ? 1.f : pR);
+                if (aL == 0.f && aR == 0.f && e.gL == 0.f && e.gR == 0.f) { e.atual = x.espera; continue; }
+                f.anel.ler (tl, tr, n, x.espera, e.atual); const float bL = passo (e.gL, aL, k), bR = passo (e.gR, aR, k); auto& d = *nos[(size_t) x.d].f;
+                for (int i = 0; i < n; ++i)
+                {
+                    const float y = (float) (i + 1) / (float) n;
+                    d.l[(size_t) i] += tl[i] * (e.gL + (bL - e.gL) * y); d.r[(size_t) i] += tr[i] * (e.gR + (bR - e.gR) * y);
+                }
+                e.gL = bL; e.gR = bR;
+            }
+            f.anel.avancar (n);
+        }
+    }
+    static float passo (float g0, float alvo, float k) { const float g = g0 + (alvo - g0) * k; return std::abs (g - alvo) < 1e-5f ? alvo : g; }
+    static void picos (const float* l, const float* r, int n, float& a, float& b) { a = b = 0; for (int i = 0; i < n; ++i) { a = std::max (a, std::abs (l[i])); b = std::max (b, std::abs (r[i])); } }
+
+    double sr = 48000; int bloco = 512, proximo = 1, latenciaTotal = 0, ativos = 0; bool segurando = false;
+    std::atomic<Grafo*> pendente { nullptr }, aposentado { nullptr };
+    Grafo* corrente = nullptr; long long conta = 0; float abre = 0.f; float tl[kBlocoMax] {}, tr[kBlocoMax] {};
+};
+}

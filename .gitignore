@@ -1,0 +1,5 @@
+*.dmg
+*.zip
+compilacao.log
+build/
+.DS_Store

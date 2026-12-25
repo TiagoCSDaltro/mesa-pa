@@ -1,0 +1,36 @@
+# A cada mudanca: testa o motor, compila no Mac do GitHub e publica o .dmg em Releases.
+name: Gerar DMG
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: dmg
+  cancel-in-progress: true
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      VERSAO: 0.2.${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baixar JUCE
+        run: git clone --depth 1 --branch 9.0.7 https://github.com/juce-framework/JUCE.git "$RUNNER_TEMP/JUCE"
+      - name: Testar o motor de audio
+        run: clang++ -std=c++20 -O2 -w testes/teste_motor.cpp -o "$RUNNER_TEMP/t" && SEG=5 "$RUNNER_TEMP/t"
+      - name: Compilar
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/b" -DCMAKE_BUILD_TYPE=Release -DVERSAO="$VERSAO" -DMESA_REPO="$GITHUB_REPOSITORY" -DJUCE_DIR_LOCAL="$RUNNER_TEMP/JUCE"
+          cmake --build "$RUNNER_TEMP/b" --target MesaPA -j "$(sysctl -n hw.ncpu)"
+      - name: Fazer o DMG
+        run: |
+          APP="$(find "$RUNNER_TEMP/b/MesaPA_artefacts" -maxdepth 2 -name 'Mesa PA.app' | head -1)"
+          codesign --force --deep -s - "$APP"
+          bash fazer_dmg.sh "$APP" "MesaPA-$VERSAO.dmg"
+          ditto -c -k --keepParent "$APP" "MesaPA-$VERSAO.zip"
+      - name: Publicar
+        run: gh release create "v$VERSAO" "MesaPA-$VERSAO.dmg" "MesaPA-$VERSAO.zip" --target "$GITHUB_SHA" --title "Mesa PA $VERSAO" --notes "$(git log -1 --pretty=%B)"
