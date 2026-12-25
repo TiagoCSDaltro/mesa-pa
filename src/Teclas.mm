@@ -1,0 +1,25 @@
+#import <AppKit/AppKit.h>
+#include "Teclas.h"
+#include <map>
+static id monitorDeTeclas = nil;
+static juce::String nomeDaTecla (NSEvent* e)
+{
+    static const std::map<int, const char*> f { { 122, "F1" }, { 120, "F2" }, { 99, "F3" }, { 118, "F4" }, { 96, "F5" }, { 97, "F6" }, { 98, "F7" }, { 100, "F8" }, { 101, "F9" }, { 109, "F10" }, { 103, "F11" }, { 111, "F12" },
+        { 105, "F13" }, { 107, "F14" }, { 113, "F15" }, { 106, "F16" }, { 64, "F17" }, { 79, "F18" }, { 80, "F19" }, { 90, "F20" }, { 49, "Espaco" }, { 36, "Enter" }, { 48, "Tab" }, { 51, "Apagar" }, { 53, "Esc" }, { 123, "Esq" }, { 124, "Dir" }, { 125, "Baixo" }, { 126, "Cima" }, { 76, "Num Enter" } };
+    auto i = f.find ((int) e.keyCode); if (i != f.end()) return i->second;
+    NSString* s = e.charactersIgnoringModifiers; juce::String t = s != nil ? juce::String::fromUTF8 ([s UTF8String]).toUpperCase() : juce::String();
+    return (e.modifierFlags & NSEventModifierFlagNumericPad) != 0 ? "Num " + t : t;
+}
+void Teclas::ligar (std::function<bool (const Tecla&, bool)> f)
+{
+    desligar();
+    monitorDeTeclas = [[NSEvent addLocalMonitorForEventsMatchingMask: NSEventMaskKeyDown handler: ^NSEvent* (NSEvent* e)
+    {
+        if ((e.modifierFlags & NSEventModifierFlagCommand) != 0) return e;                         // Cmd fica com o macOS
+        if ([[[NSApp keyWindow] firstResponder] isKindOfClass: [NSText class]]) return e;             // digitando num plugin
+        Tecla t; t.cod = (int) e.keyCode; t.mods = ((e.modifierFlags & NSEventModifierFlagShift) ? 1 : 0) | ((e.modifierFlags & NSEventModifierFlagControl) ? 2 : 0) | ((e.modifierFlags & NSEventModifierFlagOption) ? 4 : 0);
+        t.nome = juce::String (t.mods & 2 ? "Ctrl " : "") + (t.mods & 4 ? "Opt " : "") + (t.mods & 1 ? "Shift " : "") + nomeDaTecla (e);
+        return f (t, e.isARepeat) ? nil : e;
+    }] retain];
+}
+void Teclas::desligar() { if (monitorDeTeclas != nil) { [NSEvent removeMonitor: monitorDeTeclas]; [monitorDeTeclas release]; monitorDeTeclas = nil; } }

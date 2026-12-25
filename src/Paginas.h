@@ -1,0 +1,150 @@
+// Menu lateral, atalhos, cenas e rotas. Incluido por Tela.h.
+#pragma once
+
+struct ListaMarcar : J::Component, J::ListBoxModel, J::TextEditor::Listener    // escolher varios itens, com busca
+{
+    struct Item { J::String texto; J::Colour cor; int id; bool on; };
+    std::vector<Item> todos; std::vector<int> ver; std::function<void (std::vector<int>)> mudou; J::TextEditor campo; J::ListBox lista { {}, this }; J::TextButton marca { "Marcar os que aparecem" }, limpa { "Desmarcar todos" }; J::String vazio;
+    ListaMarcar (std::vector<Item> v, J::String semNada, std::function<void (std::vector<int>)> f) : todos (std::move (v)), mudou (std::move (f)), vazio (std::move (semNada))
+    {
+        for (J::Component* c : { (J::Component*) &campo, (J::Component*) &lista, (J::Component*) &marca, (J::Component*) &limpa }) addAndMakeVisible (c); campo.setFont (J::FontOptions (16.f)); campo.setIndents (8, 7); campo.setTextToShowWhenEmpty (U ("Pesquisar…"), Cor::fraco); campo.addListener (this); lista.setRowHeight (32);
+        marca.onClick = [this] { for (int i : ver) todos[(size_t) i].on = true; avisa(); }; limpa.onClick = [this] { for (auto& i : todos) i.on = false; avisa(); }; setSize (440, 480); filtrar();
+    }
+    void filtrar() { ver.clear(); auto ps = J::StringArray::fromTokens (campo.getText(), false); for (int i = 0; i < (int) todos.size(); ++i) { const auto n = soLetras (todos[(size_t) i].texto); bool ok = true; for (auto& p : ps) ok &= n.contains (soLetras (p)); if (ok) ver.push_back (i); } lista.updateContent(); lista.repaint(); repaint(); }
+    void textEditorTextChanged (J::TextEditor&) override { filtrar(); }
+    void avisa() { std::vector<int> v; for (auto& i : todos) if (i.on) v.push_back (i.id); mudou (v); lista.repaint(); }
+    int getNumRows() override { return (int) ver.size(); }
+    void listBoxItemClicked (int r, const J::MouseEvent&) override { if (r < (int) ver.size()) { auto& i = todos[(size_t) ver[(size_t) r]]; i.on = ! i.on; avisa(); } }
+    void paintListBoxItem (int r, J::Graphics& g, int w, int h, bool) override
+    {
+        if (r >= (int) ver.size()) return; auto& i = todos[(size_t) ver[(size_t) r]]; g.setColour (i.on ? Cor::destaque.withAlpha (.3f) : r % 2 ? Cor::campo : Cor::cartao); g.fillRect (0, 0, w, h - 1); g.setColour (i.cor); g.fillRoundedRectangle (8, 7, 6, (float) h - 15, 3);
+        J::Rectangle<float> q (24, ((float) h - 17) / 2, 16, 16); g.setColour (i.on ? Cor::destaque : Cor::fosco); if (i.on) g.fillRoundedRectangle (q, 3); else g.drawRoundedRectangle (q, 3, 1.4f); if (i.on) { J::Path p; p.startNewSubPath (q.getX() + 3.5f, q.getCentreY()); p.lineTo (q.getX() + 7, q.getBottom() - 4); p.lineTo (q.getRight() - 3, q.getY() + 4); g.setColour (J::Colours::white); g.strokePath (p, J::PathStrokeType (2)); }
+        g.setColour (Cor::texto); g.setFont (J::FontOptions (14.f)); g.drawText (i.texto, 52, 0, w - 60, h - 1, J::Justification::centredLeft, true);
+    }
+    void paint (J::Graphics& g) override { g.fillAll (Cor::fundo); }
+    void paintOverChildren (J::Graphics& g) override { if (! ver.empty()) return; g.setColour (Cor::fraco); g.setFont (J::FontOptions (14.f)); g.drawFittedText (todos.empty() ? vazio : U ("Nada com esse nome."), lista.getBounds().reduced (20), J::Justification::centred, 3); }
+    void resized() override { auto r = getLocalBounds().reduced (10); campo.setBounds (r.removeFromTop (34)); r.removeFromTop (8); auto b = r.removeFromBottom (32); r.removeFromBottom (8); marca.setBounds (b.removeFromLeft (b.getWidth() / 2 - 3)); b.removeFromLeft (6); limpa.setBounds (b); lista.setBounds (r); }
+};
+
+struct EditorAtalho : J::Component
+{
+    Mesa& m; int k; std::function<void()> mudou; std::function<void (std::function<void (Tecla)>)> pedirTecla; J::TextEditor nome; J::ComboBox tipo, valor; J::TextButton alvo, tecla, semTecla { "Tirar tecla" }, limpar { "Limpar atalho" }, corB { "Cor..." }; J::Component::SafePointer<JanelaSolta> jl; bool esperando = false;
+    Atalho& a() { return m.atalhos[(size_t) k]; }
+    EditorAtalho (Mesa& x, int n, std::function<void()> f, std::function<void (std::function<void (Tecla)>)> t) : m (x), k (n), mudou (std::move (f)), pedirTecla (std::move (t))
+    {
+        for (J::Component* c : { (J::Component*) &nome, (J::Component*) &tipo, (J::Component*) &valor, (J::Component*) &alvo, (J::Component*) &tecla, (J::Component*) &semTecla, (J::Component*) &limpar, (J::Component*) &corB }) addAndMakeVisible (c);
+        nome.setFont (J::FontOptions (16.f)); nome.setIndents (8, 7); nome.setText (a().nome, false); nome.setTextToShowWhenEmpty (U ("Ex.: Afinador, Reverb voz"), Cor::fraco); nome.onTextChange = [this] { a().nome = nome.getText().trim(); foi(); };
+        const char* ts[] { "Nada", "Ligar e desligar plugins", "Mutar canais, grupos ou efeitos", "Carregar uma cena", "Próxima cena", "Cena anterior", "Marcar o tempo (TAP)", "Abrir uma página" }; for (int i = 0; i < 8; ++i) tipo.addItem (U (ts[i]), i + 1);
+        tipo.setSelectedId (a().tipo + 1, J::dontSendNotification); tipo.onChange = [this] { a().tipo = tipo.getSelectedId() - 1; a().alvos.clear(); a().valor = 0; foi(); textos(); }; valor.onChange = [this] { a().valor = valor.getSelectedId() - 1; foi(); }; alvo.onClick = [this] { escolher(); };
+        tecla.onClick = [this] { esperando = true; textos(); J::Component::SafePointer<EditorAtalho> s (this); pedirTecla ([s] (Tecla t2) { if (! s) return; s->esperando = false; if (t2.vale()) { for (auto& o : s->m.atalhos) if (o.tecla == t2) o.tecla = {}; s->a().tecla = t2; s->foi(); } s->textos(); }); };
+        semTecla.onClick = [this] { a().tecla = {}; foi(); textos(); }; limpar.onClick = [this] { a() = {}; nome.setText ({}, false); tipo.setSelectedId (1, J::dontSendNotification); foi(); textos(); };
+        corB.onClick = [this] { J::PopupMenu p; J::Component::SafePointer<EditorAtalho> s (this); for (auto& c : paleta()) { J::PopupMenu::Item i (c.nome); i.colour = J::Colour (c.cor); i.action = [s, v = c.cor] { if (s) { s->a().cor = J::Colour (v); s->a().temCor = true; s->foi(); s->textos(); } }; p.addItem (i); } p.addItem ("Sem cor", [s] { if (s) { s->a().temCor = false; s->foi(); s->textos(); } }); p.showMenuAsync (J::PopupMenu::Options().withTargetComponent (corB)); };
+        setSize (460, 330); textos();
+    }
+    ~EditorAtalho() override { if (esperando) pedirTecla (nullptr); jl.deleteAndZero(); }
+    void foi() { m.sujo = true; mudou(); }
+    void textos()
+    {
+        const int t = a().tipo; alvo.setVisible (t == Atalho::plugins || t == Atalho::mutar); valor.setVisible (t == Atalho::cena || t == Atalho::pagina); const int n = t == Atalho::plugins ? (int) m.insertsDe (a()).size() : (int) a().alvos.size();
+        alvo.setButtonText (t == Atalho::plugins ? (n ? J::String (n) + (n == 1 ? " plugin" : " plugins") + "  -  mudar" : J::String ("Escolher plugins...")) : (n ? J::String (n) + (n == 1 ? " faixa" : " faixas") + "  -  mudar" : J::String ("Escolher faixas...")));
+        valor.clear (J::dontSendNotification); if (t == Atalho::cena) for (int i = 0; i < (int) m.cenas.size(); ++i) valor.addItem (J::String (i + 1) + "  " + m.cenas[(size_t) i].nome, i + 1); if (t == Atalho::pagina) { const char* p[] { "1-16", "17-32", "33-48", "49-64", "FX", "Grupos", "Matrizes", "DCA" }; for (int i = 0; i < 8; ++i) valor.addItem (p[i], i + 1); for (int i = 0; i < (int) m.paginas.size(); ++i) valor.addItem (m.paginas[(size_t) i].nome, i + 9); }
+        valor.setTextWhenNothingSelected (t == Atalho::cena && m.cenas.empty() ? U ("Grave uma cena primeiro") : J::String ("Escolher...")); if (valor.getNumItems()) valor.setSelectedId (a().valor + 1, J::dontSendNotification);
+        tecla.setButtonText (esperando ? U ("Aperte a tecla… (Esc cancela)") : a().tecla.vale() ? "Tecla:  " + a().tecla.nome : J::String ("Escolher tecla...")); tecla.setColour (J::TextButton::buttonColourId, esperando ? Cor::destaque : Cor::campo); semTecla.setEnabled (a().tecla.vale()); corB.setColour (J::TextButton::buttonColourId, a().temCor ? a().cor : Cor::campo); repaint();
+    }
+    void escolher()
+    {
+        std::vector<ListaMarcar::Item> v; auto tem = [&] (int id) { return std::find (a().alvos.begin(), a().alvos.end(), id) != a().alvos.end(); }; const bool pl = a().tipo == Atalho::plugins;
+        for (auto& f : m.todas()) { if (f->oculta) continue; const auto n = U (rotulo (*f).c_str()); if (! pl) v.push_back ({ n, m.cor (f->id), f->id, tem (f->id) }); else for (auto& i : f->inserts) v.push_back ({ plug (i)->desc.name + "   (" + n + ")", m.cor (f->id), i->uid, tem (i->uid) }); }
+        J::Component::SafePointer<EditorAtalho> s (this); jl.deleteAndZero(); jl = new JanelaSolta (pl ? U ("Plugins deste atalho") : U ("Faixas deste atalho"), new ListaMarcar (std::move (v), pl ? U ("Nenhum canal tem plugin ainda.") : J::String(), [s] (std::vector<int> x) { if (s) { s->a().alvos = std::move (x); s->foi(); s->textos(); } }), true);
+    }
+    void paint (J::Graphics& g) override { g.fillAll (Cor::fundo); g.setColour (Cor::fraco); g.setFont (J::FontOptions (13.f)); const char* n[] { "Nome", "O que faz", "", "Tecla" }; int y = 16; for (auto* s : n) { g.drawText (U (s), 14, y, 84, 34, J::Justification::centredLeft); y += 46; } if (a().tipo == Atalho::plugins) g.drawFittedText (U ("Se algum estiver ligado, desliga todos. Se todos estiverem desligados, liga todos."), 100, 200, 340, 34, J::Justification::topLeft, 2); }
+    void resized() override { auto l = [&] (int i) { return J::Rectangle<int> (100, 16 + i * 46, getWidth() - 114, 34); }; nome.setBounds (l (0)); tipo.setBounds (l (1)); alvo.setBounds (l (2)); valor.setBounds (l (2)); auto t = l (3); semTecla.setBounds (t.removeFromRight (100)); t.removeFromRight (6); tecla.setBounds (t); if (true) { tecla.setBounds (tecla.getBounds()); } auto b = getLocalBounds().reduced (14).removeFromBottom (34); limpar.setBounds (b.removeFromRight (130)); corB.setBounds (b.removeFromLeft (100)); }
+};
+
+struct BarraLado : J::Component, J::SettableTooltipClient       // navegacao e atalhos
+{
+    Mesa& m; std::function<void (int)> ir, usar, editar; int sel = 0, sobre = -1; bool ponto = false; J::uint32 estado = 0; double bpm = 0; J::uint32 tFlash = 0; int flash = -1;
+    BarraLado (Mesa& x) : m (x) {}
+    J::Rectangle<int> nav (int i) const { return { 0, i * 46, getWidth(), 42 }; }
+    J::Rectangle<int> tec (int i) const { const int y0 = 5 * 46 + 24, h = std::max (30, (getHeight() - y0) / 8), w = (getWidth() - 4) / 2; return { i % 2 * (w + 4), y0 + i / 2 * h, w, h - 4 }; }
+    int achar (J::Point<int> p) const { for (int i = 0; i < 5; ++i) if (nav (i).contains (p)) return i; for (int i = 0; i < 16; ++i) if (tec (i).contains (p)) return 100 + i; return -1; }
+    void medir() { J::uint32 e = 0; for (int i = 0; i < 16; ++i) if (m.aceso (m.atalhos[(size_t) i])) e |= 1u << i; const auto t = J::Time::getMillisecondCounter(); if (flash >= 0 && t - tFlash > 140) { flash = -1; repaint(); } if (e != estado || bpm != m.relogio.bpm) { estado = e; bpm = m.relogio.bpm; repaint(); } }
+    void piscar (int i) { flash = i; tFlash = J::Time::getMillisecondCounter(); repaint(); }
+    static void icone (J::Graphics& g, int i, J::Rectangle<float> q)
+    {
+        J::Path p; const float x = q.getX(), y = q.getY(), w = q.getWidth(), h = q.getHeight(); auto L = [&] (float a, float b, float c, float d) { p.startNewSubPath (x + a * w, y + b * h); p.lineTo (x + c * w, y + d * h); };
+        if (i == 0) { for (int k = 0; k < 3; ++k) { const float a = .15f + .35f * (float) k, b = k == 1 ? .65f : k == 0 ? .3f : .42f; L (a, 0, a, 1); g.fillRoundedRectangle (x + a * w - 3.5f, y + b * h - 2.5f, 7, 5, 1.5f); } }
+        if (i == 1) { p.addRoundedRectangle (x + .22f * w, y, .56f * w, h, 3); L (.36f, .25f, .64f, .25f); L (.36f, .45f, .64f, .45f); g.fillEllipse (x + .5f * w - 2.5f, y + .68f * h, 5, 5); }
+        if (i == 2) { p.addRoundedRectangle (x, y + .3f * h, .75f * w, .7f * h, 2.5f); L (.2f, .12f, .92f, .12f); L (.96f, .16f, .96f, .75f); }
+        if (i == 3) { p.addEllipse (x, y, .3f * w, .3f * h); p.addEllipse (x + .7f * w, y + .7f * h, .3f * w, .3f * h); p.startNewSubPath (x + .3f * w, y + .15f * h); p.cubicTo (x + .9f * w, y + .15f * h, x + .1f * w, y + .85f * h, x + .7f * w, y + .85f * h); }
+        if (i == 4) { L (0, .2f, 1, .2f); L (0, .55f, 1, .55f); L (0, .9f, 1, .9f); g.fillEllipse (x + .6f * w, y + .2f * h - 3, 6, 6); g.fillEllipse (x + .15f * w, y + .55f * h - 3, 6, 6); g.fillEllipse (x + .5f * w, y + .9f * h - 3, 6, 6); }
+        g.strokePath (p, J::PathStrokeType (1.7f, J::PathStrokeType::curved, J::PathStrokeType::rounded));
+    }
+    void paint (J::Graphics& g) override
+    {
+        const char* n[] { "Mesa", "Canal", "Cenas", "Rotas", "Ajustes" };
+        for (int i = 0; i < 5; ++i)
+        {
+            auto r = nav (i).toFloat().reduced (.5f); const auto c = i == sel ? Cor::destaque.darker (Cor::escuro ? .55f : .1f) : sobre == i ? Cor::cartao.brighter (.12f) : Cor::cartao; g.setGradientFill (J::ColourGradient::vertical (c.brighter (.07f), r.getY(), c.darker (.15f), r.getBottom())); g.fillRoundedRectangle (r, 6); g.setColour (i == sel ? Cor::destaque : Cor::escuro ? J::Colours::black.withAlpha (.6f) : Cor::linha); g.drawRoundedRectangle (r, 6, i == sel ? 1.4f : 1.f);
+            g.setColour (i == sel ? J::Colours::white : Cor::texto); icone (g, i, r.withTrimmedLeft (13).withWidth (18).withSizeKeepingCentre (18, 18)); g.setFont (J::FontOptions (14.f, i == sel ? J::Font::bold : J::Font::plain)); g.drawText (n[i], r.withTrimmedLeft (43), J::Justification::centredLeft); if (i == 4 && ponto) { g.setColour (J::Colour (0xff5ff0b8)); g.fillEllipse (r.getRight() - 14, r.getY() + 7, 7, 7); }
+        }
+        g.setColour (Cor::fraco); g.setFont (J::FontOptions (10.5f)); g.drawText ("ATALHOS", 2, 5 * 46 + 3, getWidth(), 18, J::Justification::centredLeft);
+        for (int i = 0; i < 16; ++i)
+        {
+            auto& a = m.atalhos[(size_t) i]; auto r = tec (i).toFloat().reduced (.5f); const bool uso = a.tipo != Atalho::nada, on = (estado >> i & 1u) || flash == i; const auto base = a.temCor ? a.cor : a.tipo == Atalho::mutar ? Cor::verm : Cor::destaque;
+            if (! uso) { g.setColour (Cor::escuro ? J::Colours::black.withAlpha (sobre == 100 + i ? .45f : .28f) : Cor::medidor); g.fillRoundedRectangle (r, 5); g.setColour (sobre == 100 + i ? Cor::texto : Cor::risco); g.setFont (J::FontOptions (12.f)); g.drawText (sobre == 100 + i ? "+" : J::String (i + 1), r, J::Justification::centred); continue; }
+            const auto c = on ? base.darker (.1f) : Cor::cartao.interpolatedWith (base, a.temCor ? .22f : .06f); if (on) { g.setColour (base.withAlpha (.3f)); g.fillRoundedRectangle (r.expanded (1.5f), 6); } g.setGradientFill (J::ColourGradient::vertical (c.brighter (.12f), r.getY(), c.darker (.18f), r.getBottom())); g.fillRoundedRectangle (r, 5); g.setColour (on ? base.brighter (.4f) : J::Colours::black.withAlpha (Cor::escuro ? .55f : .15f)); g.drawRoundedRectangle (r, 5, 1);
+            g.setColour (on ? J::Colours::white : Cor::texto); g.setFont (J::FontOptions (12.f, J::Font::bold)); g.drawFittedText (nome (a, i), r.toNearestInt().reduced (3, 2).withTrimmedBottom (a.tecla.vale() ? 11 : 0), J::Justification::centred, 2, .7f); if (a.tecla.vale()) { g.setColour (on ? J::Colours::white.withAlpha (.8f) : Cor::fraco); g.setFont (J::FontOptions (9.5f)); g.drawText (a.tecla.nome, r.reduced (3, 2).removeFromBottom (11), J::Justification::centred, true); }
+        }
+    }
+    J::String nome (const Atalho& a, int i) const
+    {
+        if (a.tipo == Atalho::tap) return (a.nome.isEmpty() ? J::String ("TAP") : a.nome) + "\n" + J::String (m.relogio.bpm.load(), 1); if (a.nome.isNotEmpty()) return a.nome; if (a.tipo == Atalho::proxima) return U ("Próx. cena"); if (a.tipo == Atalho::anterior) return "Cena ant."; if (a.tipo == Atalho::cena && a.valor < (int) m.cenas.size()) return m.cenas[(size_t) a.valor].nome;
+        return "Atalho " + J::String (i + 1);
+    }
+    void mouseMove (const J::MouseEvent& e) override { const int s = achar (e.getPosition()); if (s != sobre) { sobre = s; setTooltip (s >= 100 ? U ("Clique usa. Botão direito edita.") : J::String()); repaint(); } }
+    void mouseExit (const J::MouseEvent&) override { sobre = -1; repaint(); }
+    void mouseUp (const J::MouseEvent& e) override { const int s = achar (e.getPosition()); if (s < 0 || s != achar (e.getMouseDownPosition())) return; if (s < 100) { ir (s); return; } if (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 600 || m.atalhos[(size_t) (s - 100)].tipo == Atalho::nada) editar (s - 100); else usar (s - 100); }
+};
+
+struct PainelCenas : J::Component, J::ListBoxModel
+{
+    Mesa& m; std::function<void (int)> carregar; std::function<void (J::String)> avisar; std::function<void()> refez; J::ListBox lista { {}, this }; J::TextButton nova { "Gravar cena nova" }, volta { U ("Desfazer última cena") }; J::ToggleButton ajustes { U ("Incluir os ajustes dos plugins") };
+    PainelCenas (Mesa& x, std::function<void (int)> c, std::function<void (J::String)> a, std::function<void()> r) : m (x), carregar (std::move (c)), avisar (std::move (a)), refez (std::move (r))
+    {
+        for (J::Component* c2 : { (J::Component*) &lista, (J::Component*) &nova, (J::Component*) &volta, (J::Component*) &ajustes }) addAndMakeVisible (c2); lista.setRowHeight (54); nova.setColour (J::TextButton::buttonColourId, Cor::destaque); nova.setColour (J::TextButton::textColourOffId, J::Colours::white);
+        J::Component::SafePointer<PainelCenas> s (this); nova.onClick = [s] { pedirTexto ("Nome da cena", "Cena " + J::String (s->m.cenas.size() + 1), [s] (J::String n) { if (s && n.isNotEmpty()) { s->m.gravarCena (-1, n); s->lista.updateContent(); s->lista.repaint(); s->avisar (U ("Cena gravada: ") + n); } }); };
+        volta.onClick = [this] { if (m.desfazerCena()) { refez(); avisar (U ("Voltei para como estava antes da cena.")); } else avisar (U ("Nenhuma cena para desfazer.")); }; ajustes.setToggleState (m.cenaComPlugins, J::dontSendNotification); ajustes.onClick = [this] { m.cenaComPlugins = ajustes.getToggleState(); m.sujo = true; };
+    }
+    int getNumRows() override { return (int) m.cenas.size(); }
+    void paintListBoxItem (int i, J::Graphics& g, int w, int h, bool) override
+    {
+        if (i >= (int) m.cenas.size()) return; J::Rectangle<float> r (2, 3, (float) w - 4, (float) h - 6); const bool on = i == m.cenaAtual; const auto c = on ? Cor::cartao.interpolatedWith (Cor::destaque, .4f) : Cor::cartao; g.setGradientFill (J::ColourGradient::vertical (c.brighter (.06f), r.getY(), c.darker (.14f), r.getBottom())); g.fillRoundedRectangle (r, 6); if (on) { g.setColour (Cor::destaque); g.drawRoundedRectangle (r, 6, 1.5f); }
+        g.setColour (Cor::fraco); g.setFont (J::FontOptions (20.f, J::Font::bold)); g.drawText (J::String (i + 1), 14, 0, 40, h, J::Justification::centredLeft); g.setColour (Cor::texto); g.setFont (J::FontOptions (17.f, J::Font::bold)); g.drawText (m.cenas[(size_t) i].nome, 60, 0, w - 330, h, J::Justification::centredLeft, true);
+        auto b = [&] (int x, int l, const J::String& t, J::Colour k) { J::Rectangle<float> q ((float) (w - x), 12, (float) l, (float) h - 24); g.setGradientFill (J::ColourGradient::vertical (k.brighter (.1f), q.getY(), k.darker (.18f), q.getBottom())); g.fillRoundedRectangle (q, 4); g.setColour (k == Cor::campo ? Cor::texto : J::Colours::white); g.setFont (J::FontOptions (13.f)); g.drawText (t, q, J::Justification::centred); }; b (260, 110, on ? "Carregar de novo" : "Carregar", Cor::destaque.darker (.25f)); b (144, 84, "Regravar", Cor::campo); b (54, 40, U ("⋯"), Cor::campo);
+    }
+    void listBoxItemClicked (int i, const J::MouseEvent& e) override
+    {
+        if (i >= (int) m.cenas.size()) return; const int x = lista.getVisibleRowWidth() - e.x; J::Component::SafePointer<PainelCenas> s (this);
+        if (x <= 260 && x > 150) { carregar (i); lista.repaint(); return; }
+        if (x <= 144 && x > 60) { J::PopupMenu p; p.addItem (U ("Confirmar: gravar a mesa atual por cima de \"") + m.cenas[(size_t) i].nome + "\"", [s, i] { if (s) { s->m.gravarCena (i, {}); s->lista.repaint(); s->avisar ("Cena regravada."); } }); p.showMenuAsync (J::PopupMenu::Options()); return; }
+        if (x <= 54 || e.mods.isPopupMenu())
+        {
+            J::PopupMenu p, ap; p.addItem (U ("Renomear…"), [s, i] { if (s) pedirTexto ("Nome da cena", s->m.cenas[(size_t) i].nome, [s, i] (J::String n) { if (s && n.isNotEmpty() && i < (int) s->m.cenas.size()) { s->m.cenas[(size_t) i].nome = n; s->m.salvarCenas(); s->lista.repaint(); } }); });
+            for (int d : { -1, 1 }) if (i + d >= 0 && i + d < (int) m.cenas.size()) p.addItem (d < 0 ? "Subir" : "Descer", [s, i, d] { if (! s) return; std::swap (s->m.cenas[(size_t) i], s->m.cenas[(size_t) (i + d)]); auto& c = s->m.cenaAtual; if (c == i) c = i + d; else if (c == i + d) c = i; for (auto& a : s->m.atalhos) if (a.tipo == Atalho::cena) { if (a.valor == i) a.valor = i + d; else if (a.valor == i + d) a.valor = i; } s->m.salvarCenas(); s->lista.repaint(); });
+            ap.addItem ("Confirmar", [s, i] { if (! s) return; s->m.cenas.erase (s->m.cenas.begin() + i); auto& c = s->m.cenaAtual; if (c == i) c = -1; else if (c > i) --c; for (auto& a : s->m.atalhos) if (a.tipo == Atalho::cena) { if (a.valor == i) { a.tipo = Atalho::nada; } else if (a.valor > i) --a.valor; } s->m.salvarCenas(); s->lista.updateContent(); s->lista.repaint(); }); p.addSeparator(); p.addSubMenu ("Excluir", ap); p.showMenuAsync (J::PopupMenu::Options());
+        }
+    }
+    void paint (J::Graphics& g) override { g.setColour (Cor::texto); g.setFont (J::FontOptions (20.f, J::Font::bold)); g.drawText ("Cenas", 0, 0, 200, 36, J::Justification::centredLeft); g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.5f)); g.drawFittedText (U ("A cena guarda fader, mute, pan, saída, envios, DCA e plugins ligados. Não mexe em nome, cor, entrada nem trim. Faixa marcada como SAFE (botão direito no nome) fica de fora."), getLocalBounds().removeFromBottom (36), J::Justification::centredLeft, 2); if (m.cenas.empty()) { g.setFont (J::FontOptions (15.f)); g.drawText (U ("Nenhuma cena ainda. Deixe a mesa pronta e clique em Gravar cena nova."), getLocalBounds(), J::Justification::centred); } }
+    void resized() override { auto r = getLocalBounds(); auto t = r.removeFromTop (36).reduced (0, 2); nova.setBounds (t.removeFromRight (160)); t.removeFromRight (6); volta.setBounds (t.removeFromRight (170)); t.removeFromRight (10); ajustes.setBounds (t.removeFromRight (240)); r.removeFromTop (10); r.removeFromBottom (42); lista.setBounds (r); }
+};
+
+struct PainelRotas : J::Component                    // tudo o que entra, sai e e enviado, uma faixa por linha
+{
+    J::Viewport vp; J::Component c; std::vector<std::unique_ptr<FaixaUI>> ls;
+    PainelRotas (Mesa& m, const std::vector<FaixaPtr>& fs, Tela& t) { addAndMakeVisible (vp); vp.setViewedComponent (&c, false); vp.setScrollBarsShown (true, false); for (auto& f : fs) if (f->tipo != Tipo::dca) { ls.push_back (std::make_unique<FaixaUI> (m, f, t)); ls.back()->porEmLinha(); c.addAndMakeVisible (*ls.back()); } }
+    void textos() { for (auto& l : ls) l->textos(); }
+    void medir() { for (auto& l : ls) l->medir(); }
+    void paint (J::Graphics& g) override { g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.f)); const auto col = FaixaUI::colunas (vp.getMaximumVisibleWidth()); const char* n[] { "Faixa", "Entrada", "Sai para", "Envios (clique para criar, arraste para o nível)", "DCA" }; for (int i = 0; i < 5; ++i) g.drawText (U (n[i]), col[(size_t) i].withY (0).withHeight (26), J::Justification::centredLeft); }
+    void resized() override { vp.setBounds (getLocalBounds().withTrimmedTop (28)); c.setSize (vp.getMaximumVisibleWidth(), (int) ls.size() * 44); for (int i = 0; i < (int) ls.size(); ++i) ls[(size_t) i]->setBounds (0, i * 44, c.getWidth(), 40); }
+};

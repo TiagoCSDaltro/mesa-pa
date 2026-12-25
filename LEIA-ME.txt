@@ -21,6 +21,12 @@ PRIMEIRO TESTE (caixas baixas):
 
 LATENCIA: clique no visor LATENCIA TOTAL para ver quais plugins atrasam a mesa. Botao direito no plugin: compensacao ligada ou desligada, ou deixar inativo.
   Compensacao desligada nao adianta o canal: so faz os outros nao esperarem por ele. No P.A. nao se aplica.
+MENU LATERAL: Mesa, Canal (rack), Cenas, Rotas e Ajustes (placa, plugins, tema e atualizacao).
+ENVIOS: na faixa, clique no "+" e escolha o reverb ou o grupo. Arraste para o lado para dar nivel. Botao direito: 0 dB, PRE, trocar, tirar. Nasce fechado.
+ARRASTAR: segure o nome da faixa e leve para o lado. Para outra pagina, pare em cima do nome dela. Grupo, FX e DCA continuam tambem na pagina deles.
+NOMES: dois cliques no nome, digite, Tab vai para o proximo. Botao direito no nome: cor, limpar (plugins ou tudo), SAFE, excluir.
+CENAS: guardam fader, mute, pan, fase, saida, envios, DCA e plugins. Nao mexem em nome, cor, entrada nem trim. Faixa SAFE fica de fora.
+ATALHOS: 16 botoes. Clique num vazio para montar: ligar/desligar plugins, mutar faixas, cenas, TAP ou pagina. Cada um pode ter uma tecla.
 AUTOTRIM: mude o alvo no botao do canal ou no painel (- e +, ou clique no numero para digitar). Medir (30 s) mostra o resultado; o som so muda em Aplicar trims.
 SE CAIR: reabre sozinha. Depois de 3 quedas seguidas abre sem plugins, com os ajustes guardados.
 Os ajustes dos plugins sao salvos ao fechar a janela do plugin ou em Salvar.

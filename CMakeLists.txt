@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
 if(NOT DEFINED VERSAO)
-  set(VERSAO "0.2.0")
+  set(VERSAO "0.3.0")
 endif()
 if(NOT DEFINED MESA_REPO)
   set(MESA_REPO "TiagoCSDaltro/mesa-pa")
@@ -20,6 +20,9 @@ juce_add_gui_app(MesaPA PRODUCT_NAME "Mesa PA" BUNDLE_ID "br.tiago.mesapa" COMPA
   MICROPHONE_PERMISSION_TEXT "A Mesa PA recebe os canais da mesa pela interface de audio."
   PLIST_TO_MERGE "<plist><dict><key>LSAppNapIsDisabled</key><true/></dict></plist>")
 target_sources(MesaPA PRIVATE src/Main.cpp)
+if(APPLE)
+  target_sources(MesaPA PRIVATE src/Teclas.mm)
+endif()
 target_compile_definitions(MesaPA PRIVATE VERSAO_APP="${VERSAO}" MESA_REPO="${MESA_REPO}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1
   $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
   $<$<PLATFORM_ID:Linux>:JUCE_ALSA=0> $<$<PLATFORM_ID:Linux>:JUCE_USE_XRANDR=0> $<$<PLATFORM_ID:Linux>:JUCE_USE_XINERAMA=0>

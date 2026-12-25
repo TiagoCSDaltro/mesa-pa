@@ -1,7 +1,9 @@
 // Estado do programa: motor + placa de som + plugins + sessao em disco. Sem tela.
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <array>
 #include "Motor.h"
+#include "Teclas.h"
 #include <set>
 using namespace motor;
 namespace J = juce;
@@ -21,6 +23,19 @@ inline bool gravarSeguro (const J::XmlElement& x, const J::File& f)   // nunca d
 {
     J::TemporaryFile t (f); return x.writeTo (t.getFile()) && t.overwriteTargetFileWithTemporary();
 }
+
+// Tempo da mesa (TAP), entregue aos plugins que sincronizam: delay, tremolo...
+struct Relogio : J::AudioPlayHead
+{
+    std::atomic<double> bpm { 120 }, taxa { 48000 }; std::atomic<J::int64> pos { 0 };
+    J::Optional<PositionInfo> getPosition() const override
+    { PositionInfo p; const double s = (double) pos.load() / taxa; p.setBpm (bpm.load()); p.setTimeSignature (TimeSignature { 4, 4 }); p.setIsPlaying (true); p.setTimeInSamples (pos.load()); p.setTimeInSeconds (s); p.setPpqPosition (s * bpm / 60); return p; }
+};
+struct Atalho
+{
+    enum Tipo { nada, plugins, mutar, cena, proxima, anterior, tap, pagina }; J::String nome; J::Colour cor; bool temCor = false; int tipo = nada, valor = 0; std::vector<int> alvos; Tecla tecla;
+};
+struct Cena { J::String nome; std::unique_ptr<J::XmlElement> x; };
 
 // Plugin AU/VST3 dentro do motor. Sem instancia = plugin ausente: som passa direto e os ajustes ficam guardados.
 struct Plugin : Processador
@@ -136,7 +151,7 @@ class Mesa : public J::AudioIODeviceCallback, private J::ChangeListener, private
 {
 public:
     Motor motor; J::AudioDeviceManager placa; J::AudioPluginFormatManager formatos; J::KnownPluginList lista;
-    AutoTrim autotrim; std::map<int, J::Colour> cores; J::File arquivo; bool modoSeguro = false, ajustandoPlaca = false, sujo = false;
+    AutoTrim autotrim; std::map<int, J::Colour> cores; Relogio relogio; std::array<Atalho, 16> atalhos; std::vector<Cena> cenas; int cenaAtual = -1, uidTopo = 0; bool cenaComPlugins = true; std::unique_ptr<J::XmlElement> antesDaCena; std::vector<J::uint32> toques; J::File arquivo; bool modoSeguro = false, ajustandoPlaca = false, sujo = false;
     std::function<void()> aoMudar;
 
     Mesa()
@@ -166,67 +181,150 @@ public:
         auto p = std::make_unique<Plugin>(); p->desc = d;
         if (estado) p->estado = *estado;
         if (! modoSeguro) p->inst = formatos.createPluginInstance (d, motor.taxa(), 512, erro);
+        if (p->inst) p->inst->setPlayHead (&relogio);
         if (p->inst && estado && estado->getSize()) p->inst->setStateInformation (estado->getData(), (int) estado->getSize());
         if (! p->inst && ! estado) return {};
-        auto* bruto = p.get(); auto i = motor.inserir (f, std::move (p));
+        auto* bruto = p.get(); auto i = motor.inserir (f, std::move (p)); i->uid = ++uidTopo;
         if (! estado) bruto->lerEstado();
         sujo = true; return i;
     }
 
     // -------- console: 64 canais, 16 grupos, 8 FX, 6 matrizes, 10 DCAs --------
     struct Pagina { J::String nome; std::vector<int> ids; };
+    std::array<std::vector<int>, 8> fixas;                           // ordem das faixas em cada pagina fixa
     std::vector<Pagina> paginas; int pagina = 0;                     // paginas montadas pelo tecnico
 
     // Tudo cru: sem nome, sem cor, sem entrada, canais com o fader fechado.
     void consoleNovo()
     {
-        motor.segurar (true); motor.limpar(); cores.clear(); autotrim = {}; paginas.clear(); pagina = 0; for (auto& d : motor.dca) { d->nome.clear(); d->oculta = false; } motor.master->nome.clear();
+        motor.segurar (true); motor.limpar(); cores.clear(); autotrim = {}; paginas.clear(); pagina = 0; atalhos = {}; cenas.clear(); cenaAtual = -1; antesDaCena.reset(); for (auto& f : { motor.master }) f->safe = false; for (auto& d : motor.dca) d->safe = false; for (auto& d : motor.dca) { d->nome.clear(); d->oculta = false; } motor.master->nome.clear();
         paginas = { { "Show", {} } }; for (auto& d : motor.dca) paginas[0].ids.push_back (d->id);
         for (int i = 1; i <= 64; ++i) motor.adicionar (Tipo::canal, {}, i)->fader = 0.f;
         for (int i = 1; i <= 16; ++i) motor.adicionar (Tipo::bus, {}, 100 + i);
         for (int i = 1; i <= 8; ++i)  motor.adicionar (Tipo::fx, {}, 200 + i);
         for (int i = 1; i <= 6; ++i)  motor.adicionar (Tipo::matriz, {}, 300 + i);
+        for (int p = 0; p < 8; ++p) { fixas[(size_t) p].clear(); auto [a, b] = limites (p); for (int i = a; i <= b; ++i) fixas[(size_t) p].push_back (i); }
         motor.segurar (false); sujo = true;
     }
     // -------- adicionar e excluir faixas --------
     static std::pair<int, int> limites (int pagina)      // ids que cabem em cada pagina fixa
     { if (pagina < 4) return { pagina * 16 + 1, pagina * 16 + 16 }; const int q[] { 208, 116, 306, 410 }, a[] { 201, 101, 301, 401 }; return { a[pagina - 4], q[pagina - 4] }; }
+    static int casa (int id) { return id > 400 ? 7 : id > 300 ? 6 : id > 200 ? 4 : id > 100 ? 5 : (id - 1) / 16; }      // pagina onde a faixa nasce
+    std::vector<int>* listaDa (int p) { return p < 8 ? &fixas[(size_t) p] : p - 8 < (int) paginas.size() ? &paginas[(size_t) (p - 8)].ids : nullptr; }
+    // Arrastar: na mesma pagina muda a ordem. Canal entre paginas fixas muda de lugar; grupo, FX, matriz e DCA continuam tambem na pagina deles.
+    // 'indice' = antes de qual posicao soltar, contando como a pagina esta na tela.
+    void colocar (int id, int de, int para, int indice)
+    {
+        auto* v = listaDa (para); if (! v || ! existe (id)) return; auto i = std::find (v->begin(), v->end(), id); indice = J::jlimit (0, (int) v->size(), indice);
+        if (i != v->end()) { if (i - v->begin() < indice) --indice; v->erase (i); } v->insert (v->begin() + indice, id); sujo = true; if (de == para || para >= 8) return;
+        for (int p = 0; p < 8; ++p) if (p != para && (id <= 64 || (p == de && p != casa (id)))) { auto& o = fixas[(size_t) p]; o.erase (std::remove (o.begin(), o.end(), id), o.end()); }
+    }
+    bool podeTirar (int id, int p) const { return p >= 8 || (id > 100 && casa (id) != p); }
     bool existe (int id) const { auto f = motor.achar (id); return f && ! f->oculta; }
     int livre (int pagina) const { auto [a, b] = limites (pagina); for (int i = a; i <= b; ++i) if (! existe (i)) return i; return 0; }
     void criar (int id)
     {
-        if (existe (id)) return; sujo = true; if (id > 400) { if (auto d = motor.achar (id)) d->oculta = false; return; }
+        if (existe (id)) return; sujo = true; if (id > 400) { if (auto d = motor.achar (id)) d->oculta = false; naCasa (id); return; }
         const auto t = id > 300 ? Tipo::matriz : id > 200 ? Tipo::fx : id > 100 ? Tipo::bus : Tipo::canal; auto f = motor.adicionar (t, {}, id); if (t == Tipo::canal) f->fader = 0.f;
-        auto peso = [] (const FaixaPtr& x) { return x->id; }; std::stable_sort (motor.faixas.begin(), motor.faixas.end(), [&] (auto& x, auto& y) { return peso (x) < peso (y); });
+        naCasa (id); auto peso = [] (const FaixaPtr& x) { return x->id; }; std::stable_sort (motor.faixas.begin(), motor.faixas.end(), [&] (auto& x, auto& y) { return peso (x) < peso (y); });
     }
+    void naCasa (int id) { auto& v = fixas[(size_t) casa (id)]; for (auto& o : fixas) if (&o == &v || id <= 64) if (std::find (o.begin(), o.end(), id) != o.end()) return; int k = (int) v.size(); for (int i = 0; i < (int) v.size(); ++i) if (casa (v[(size_t) i]) == casa (id) && v[(size_t) i] > id) { k = i; break; } v.insert (v.begin() + k, id); }
     void excluir (int id)
     {
         auto f = motor.achar (id); if (! f || f == motor.master) return;
         if (f->tipo == Tipo::dca) { const unsigned bit = 1u << (id - 401); for (auto& x : motor.faixas) x->dcas &= ~bit; f->fader = 1.f; f->mudo = false; f->nome.clear(); f->oculta = true; } else motor.remover (id);
-        cores.erase (id); autotrim.med.erase (id); autotrim.desfazer.erase (id); for (auto& p : paginas) p.ids.erase (std::remove (p.ids.begin(), p.ids.end(), id), p.ids.end()); sujo = true;
+        cores.erase (id); autotrim.med.erase (id); autotrim.desfazer.erase (id); for (auto& p : paginas) p.ids.erase (std::remove (p.ids.begin(), p.ids.end(), id), p.ids.end()); for (auto& v : fixas) v.erase (std::remove (v.begin(), v.end(), id), v.end()); sujo = true;
     }
     void entradasEmSequencia (bool ligar) { motor.segurar (true); for (auto& f : motor.faixas) if (f->tipo == Tipo::canal) motor.definirEntrada (*f, ligar ? f->id - 1 : -1); motor.segurar (false); sujo = true; }
     J::Colour cor (int id) const { auto i = cores.find (id); return i == cores.end() ? Cor::neutro : i->second; }
 
+    // -------- limpar faixa --------
+    std::unique_ptr<J::XmlElement> faixaLimpa;           // para desfazer a ultima limpeza
+    void guardarFaixa (const Faixa& f) { for (auto& i : f.inserts) plug (i)->lerEstado(); faixaLimpa.reset(); auto x = paraXml(); for (auto* e : x->getChildWithTagNameIterator ("FAIXA")) if (e->getIntAttribute ("id") == f.id) faixaLimpa = std::make_unique<J::XmlElement> (*e); }
+    void tirarPlugins (Faixa& f) { guardarFaixa (f); f.inserts.clear(); motor.publicar(); sujo = true; }
+    void resetar (Faixa& f)                              // volta a nascer: so o numero
+    {
+        guardarFaixa (f); motor.segurar (true); f.nome.clear(); cores.erase (f.id); f.inserts.clear(); f.envios.clear(); f.saida = 0; f.fader = f.tipo == Tipo::canal ? 0.f : 1.f; f.trim = 1.f; f.pan = 0.f; f.mudo = false; f.fase = false; f.alvoDb = -12.f; f.usarAuto = true; f.dcas = 0u; f.safe = false; f.seg = 0;
+        if (f.tipo == Tipo::canal) { f.entradaL = -1; f.entradaR = -1; } if (f.tipo == Tipo::dca) for (auto& x : motor.faixas) x->dcas &= ~(1u << (f.id - 401)); autotrim.med.erase (f.id); motor.segurar (false); sujo = true;
+    }
+    int desfazerLimpeza()                                // devolve a faixa que voltou, ou -1
+    {
+        if (! faixaLimpa) return -1; auto e = std::move (faixaLimpa); auto f = motor.achar (e->getIntAttribute ("id")); if (! f || f->oculta) return -1; J::StringArray falta; int topo = 0; motor.segurar (true); f->inserts.clear(); f->envios.clear(); porFaixa (*e, *f, falta, topo); porRotas (*e); uidTopo = std::max (uidTopo, topo); motor.segurar (false); sujo = true; return f->id;
+    }
+
+    // -------- cenas --------
+    // Guarda e volta: fader, mute, pan, fase, saida, envios, DCA, plugin ligado e ajuste do plugin. Nao mexe em nome, cor, entrada, trim nem em qual plugin esta no canal.
+    std::unique_ptr<J::XmlElement> tirarCena() { if (cenaComPlugins) paraTodos ([] (auto& i) { plug (i)->lerEstado(); }); auto x = paraXml(); for (auto* t : { "FIXA", "PAGINA", "ATALHO", "CENA" }) x->deleteAllChildElementsWithTagName (t); return x; }
+    void gravarCena (int k, const J::String& nome) { auto x = tirarCena(); if (k < 0 || k >= (int) cenas.size()) { cenas.push_back ({ nome, std::move (x) }); k = (int) cenas.size() - 1; } else cenas[(size_t) k].x = std::move (x); cenaAtual = k; salvarCenas(); }
+    int aplicarCena (const J::XmlElement& x)             // devolve quantos plugins da cena nao estao mais no lugar
+    {
+        int fora = 0; motor.segurar (true); std::map<int, std::vector<std::shared_ptr<Envio>>> velhos; std::vector<J::XmlElement*> es;
+        for (auto* e : x.getChildWithTagNameIterator ("FAIXA")) if (auto f = motor.achar (e->getIntAttribute ("id")); f && ! f->safe && ! f->oculta) { es.push_back (e); velhos[f->id] = std::move (f->envios); f->envios.clear(); if (f->tipo == Tipo::canal || f->tipo == Tipo::bus || f->tipo == Tipo::fx) f->saida = -1; }
+        for (auto* e : es)
+        {
+            auto f = motor.achar (e->getIntAttribute ("id")); f->fader = (float) e->getDoubleAttribute ("fader", 1); f->pan = (float) e->getDoubleAttribute ("pan"); f->mudo = e->getBoolAttribute ("mudo"); f->fase = e->getBoolAttribute ("fase"); f->dcas = (unsigned) e->getIntAttribute ("dcas");
+            motor.definirSaida (f->id, e->getIntAttribute ("saida"));
+            for (auto* p : e->getChildWithTagNameIterator ("ENVIO"))
+            {
+                const int d = p->getIntAttribute ("para"); if (! motor.podeEnviar (f->id, d)) continue; std::shared_ptr<Envio> v; for (auto& o : velhos[f->id]) if (o->destino == d) v = o;      // reaproveita: o som nao pisca
+                if (! v) { v = std::make_shared<Envio>(); v->destino = d; } v->nivel = (float) p->getDoubleAttribute ("nivel"); v->pre = p->getBoolAttribute ("pre"); f->envios.push_back (v);
+            }
+            size_t k = 0;
+            for (auto* p : e->getChildWithTagNameIterator ("INSERT"))
+            {
+                J::PluginDescription d; if (auto* c = p->getFirstChildElement()) d.loadFromXml (*c); const int uid = p->getIntAttribute ("uid"); std::shared_ptr<Insert> i; for (auto& o : f->inserts) if (o->uid == uid) i = o; if (! i && k < f->inserts.size() && plug (f->inserts[k])->desc.name == d.name) i = f->inserts[k]; ++k;
+                if (! i || plug (i)->desc.name != d.name) { ++fora; continue; } i->ligado = p->getBoolAttribute ("ligado", true); i->ativo = p->getBoolAttribute ("ativo", true); i->compensar = p->getBoolAttribute ("comp", true);
+                if (cenaComPlugins) { J::MemoryBlock m; m.fromBase64Encoding (p->getStringAttribute ("estado")); if (m.getSize() && plug (i)->desc.createIdentifierString() == d.createIdentifierString()) { plug (i)->lerEstado(); if (m != plug (i)->estado) plug (i)->porEstado (m); } }      // so mexe no plugin que mudou
+            }
+        }
+        motor.segurar (false); sujo = true; return fora;
+    }
+    int carregarCena (int k) { if (k < 0 || k >= (int) cenas.size() || ! cenas[(size_t) k].x) return -1; antesDaCena = tirarCena(); const int f = aplicarCena (*cenas[(size_t) k].x); cenaAtual = k; return f; }
+    bool desfazerCena() { if (! antesDaCena) return false; auto a = std::move (antesDaCena); aplicarCena (*a); cenaAtual = -1; return true; }
+    J::File arqCenas() const { return pastaDados().getChildFile ("cenas.xml"); }
+    void porCenas (J::XmlElement& x) const { for (auto& c : cenas) if (c.x) { auto* e = x.createNewChildElement ("CENA"); e->setAttribute ("nome", c.nome); e->addChildElement (new J::XmlElement (*c.x)); } }
+    bool salvarCenas() { J::XmlElement x ("CENAS"); porCenas (x); if (arqCenas().existsAsFile()) arqCenas().copyFileTo (arqCenas().withFileExtension ("anterior.xml")); sujo = true; return gravarSeguro (x, arqCenas()); }
+    void lerCenas (const J::XmlElement& x) { cenas.clear(); for (auto* e : x.getChildWithTagNameIterator ("CENA")) if (auto* c = e->getFirstChildElement()) cenas.push_back ({ e->getStringAttribute ("nome"), std::make_unique<J::XmlElement> (*c) }); }
+
+    // -------- atalhos --------
+    std::vector<std::shared_ptr<Insert>> insertsDe (const Atalho& a) { std::vector<std::shared_ptr<Insert>> v; paraTodos ([&] (auto& i) { if (std::find (a.alvos.begin(), a.alvos.end(), i->uid) != a.alvos.end()) v.push_back (i); }); return v; }
+    bool aceso (const Atalho& a)
+    {
+        if (a.tipo == Atalho::plugins) { auto v = insertsDe (a); if (v.empty()) return false; for (auto& i : v) if (! i->ligado || ! i->ativo) return false; return true; }
+        if (a.tipo == Atalho::mutar) { bool tem = false; for (int id : a.alvos) if (auto f = motor.achar (id); f && ! f->oculta) { tem = true; if (! f->mudo) return false; } return tem; }
+        return a.tipo == Atalho::cena ? cenaAtual == a.valor && ! cenas.empty() : a.tipo == Atalho::pagina && pagina == a.valor;
+    }
+    void alternar (const Atalho& a)
+    {
+        if (a.tipo == Atalho::plugins) { auto v = insertsDe (a); bool algum = false; for (auto& i : v) algum |= i->ligado && i->ativo; bool mexeu = false; for (auto& i : v) { i->ligado = ! algum; if (! algum && ! i->ativo) { i->ativo = true; mexeu = true; } } if (mexeu) motor.publicar(); }
+        if (a.tipo == Atalho::mutar) { const bool m = ! aceso (a); for (int id : a.alvos) if (auto f = motor.achar (id)) f->mudo = m; }
+        sujo = true;
+    }
+    double tocarTempo (J::uint32 t = J::Time::getMillisecondCounter())
+    { if (! toques.empty() && t - toques.back() > 2200) toques.clear(); toques.push_back (t); if (toques.size() > 6) toques.erase (toques.begin()); if (toques.size() > 1) { relogio.bpm = std::round (J::jlimit (30.0, 300.0, 60000.0 * (double) (toques.size() - 1) / std::max (1u, toques.back() - toques.front())) * 10) / 10; sujo = true; } return relogio.bpm; }
+
     // -------- sessao --------
     std::vector<FaixaPtr> todas() const { auto v = motor.faixas; v.push_back (motor.master); for (auto& d : motor.dca) v.push_back (d); return v; }
-    std::unique_ptr<J::XmlElement> paraXml() const
+    std::unique_ptr<J::XmlElement> paraXml (bool comCenas = false) const
     {
-        auto x = std::make_unique<J::XmlElement> ("MESA"); x->setAttribute ("versao", 2); x->setAttribute ("cru", 1); x->setAttribute ("pagina", pagina);
+        auto x = std::make_unique<J::XmlElement> ("MESA"); x->setAttribute ("versao", 2); x->setAttribute ("cru", 1); x->setAttribute ("pagina", pagina); x->setAttribute ("bpm", relogio.bpm.load()); x->setAttribute ("cena", cenaAtual); x->setAttribute ("cenaPlugins", cenaComPlugins);
         for (auto& f : todas())
         {
             auto* e = x->createNewChildElement ("FAIXA");
             e->setAttribute ("id", f->id); e->setAttribute ("tipo", (int) f->tipo); e->setAttribute ("nome", J::String::fromUTF8 (f->nome.c_str()));
-            e->setAttribute ("saida", f->saida); e->setAttribute ("fis", f->saidaFis.load()); if (cores.count (f->id)) e->setAttribute ("cor", cores.at (f->id).toString()); e->setAttribute ("dcas", (int) f->dcas.load()); if (f->oculta) e->setAttribute ("oculta", 1);
+            e->setAttribute ("saida", f->saida); e->setAttribute ("fis", f->saidaFis.load()); if (cores.count (f->id)) e->setAttribute ("cor", cores.at (f->id).toString()); e->setAttribute ("dcas", (int) f->dcas.load()); if (f->oculta) e->setAttribute ("oculta", 1); if (f->safe) e->setAttribute ("safe", 1);
             e->setAttribute ("trim", f->trim.load()); e->setAttribute ("fader", f->fader.load()); e->setAttribute ("pan", f->pan.load());
             e->setAttribute ("mudo", f->mudo.load()); e->setAttribute ("fase", f->fase.load()); e->setAttribute ("alvo", f->alvoDb.load()); e->setAttribute ("auto", f->usarAuto.load()); e->setAttribute ("eL", f->entradaL.load()); e->setAttribute ("eR", f->entradaR.load());
             for (auto& v : f->envios) { auto* p = e->createNewChildElement ("ENVIO"); p->setAttribute ("para", v->destino); p->setAttribute ("nivel", v->nivel.load()); p->setAttribute ("pre", v->pre.load()); }
             for (auto& i : f->inserts)
             {
-                auto* p = e->createNewChildElement ("INSERT"); p->setAttribute ("ligado", i->ligado.load()); p->setAttribute ("ativo", i->ativo); p->setAttribute ("comp", i->compensar);
+                auto* p = e->createNewChildElement ("INSERT"); p->setAttribute ("ligado", i->ligado.load()); p->setAttribute ("ativo", i->ativo); p->setAttribute ("comp", i->compensar); p->setAttribute ("uid", i->uid);
                 p->setAttribute ("estado", plug (i)->estado.toBase64Encoding()); p->addChildElement (plug (i)->desc.createXml().release());
             }
         }
+        for (int k = 0; k < 16; ++k) { auto& a = atalhos[(size_t) k]; if (a.tipo == Atalho::nada && ! a.tecla.vale() && a.nome.isEmpty()) continue; auto* e = x->createNewChildElement ("ATALHO"); e->setAttribute ("n", k); e->setAttribute ("nome", a.nome); if (a.temCor) e->setAttribute ("cor", a.cor.toString()); e->setAttribute ("tipo", a.tipo); e->setAttribute ("valor", a.valor); J::StringArray s; for (int i : a.alvos) s.add (J::String (i)); e->setAttribute ("alvos", s.joinIntoString (" ")); e->setAttribute ("cod", a.tecla.cod); e->setAttribute ("mods", a.tecla.mods); e->setAttribute ("tecla", a.tecla.nome); }
+        if (comCenas) porCenas (*x);
+        for (int p = 0; p < 8; ++p) { auto* e = x->createNewChildElement ("FIXA"); J::StringArray s; for (int i : fixas[(size_t) p]) s.add (J::String (i)); e->setAttribute ("n", p); e->setAttribute ("ids", s.joinIntoString (" ")); }
         for (auto& pg : paginas) { auto* e = x->createNewChildElement ("PAGINA"); e->setAttribute ("nome", pg.nome); J::StringArray s; for (int i : pg.ids) s.add (J::String (i)); e->setAttribute ("ids", s.joinIntoString (" ")); }
         return x;
     }
@@ -237,31 +335,46 @@ public:
         const bool ok = gravarSeguro (*paraXml(), arquivo); if (ok) sujo = false; return ok;
     }
     static bool valida (const J::File& arq) { auto x = J::parseXML (arq); return x && x->hasTagName ("MESA") && x->getIntAttribute ("versao") == 2; }
+    void porFaixa (const J::XmlElement& e, Faixa& f, J::StringArray& faltam, int& topo)      // valores e plugins de uma faixa, sem as rotas
+    {
+            f.nome = e.getStringAttribute ("nome").toStdString(); if (e.hasAttribute ("cor")) cores[f.id] = J::Colour::fromString (e.getStringAttribute ("cor")); f.dcas = (unsigned) e.getIntAttribute ("dcas"); f.saidaFis = e.getIntAttribute ("fis", -1); f.oculta = e.hasAttribute ("oculta"); f.safe = e.hasAttribute ("safe");
+            f.trim = (float) e.getDoubleAttribute ("trim", 1); f.fader = (float) e.getDoubleAttribute ("fader", 1); f.pan = (float) e.getDoubleAttribute ("pan");
+            f.mudo = e.getBoolAttribute ("mudo"); f.fase = e.getBoolAttribute ("fase"); f.alvoDb = (float) e.getDoubleAttribute ("alvo", -12); f.usarAuto = e.getBoolAttribute ("auto", true); f.entradaL = e.getIntAttribute ("eL", -1); f.entradaR = e.getIntAttribute ("eR", -1);
+            if (f.tipo == Tipo::canal || f.tipo == Tipo::bus || f.tipo == Tipo::fx) f.saida = -1;       // solta tudo antes de religar
+            for (auto* p : e.getChildWithTagNameIterator ("INSERT"))
+            {
+                J::PluginDescription d; if (auto* c = p->getFirstChildElement()) d.loadFromXml (*c);
+                J::MemoryBlock m; m.fromBase64Encoding (p->getStringAttribute ("estado")); J::String erro;
+                if (auto i = inserir (f, d, &m, erro)) { i->ligado = p->getBoolAttribute ("ligado", true); i->ativo = p->getBoolAttribute ("ativo", true); i->compensar = p->getBoolAttribute ("comp", true); if (const int u = p->getIntAttribute ("uid"); u > 0) { i->uid = u; topo = std::max (topo, u); } if (! plug (i)->inst) faltam.add (d.name); }
+            }
+    }
+    void porRotas (const J::XmlElement& e)
+    {
+        const int id = e.getIntAttribute ("id"); motor.definirSaida (id, e.getIntAttribute ("saida"));
+        for (auto* p : e.getChildWithTagNameIterator ("ENVIO")) if (auto v = motor.envio (id, p->getIntAttribute ("para"), true)) { v->nivel = (float) p->getDoubleAttribute ("nivel"); v->pre = p->getBoolAttribute ("pre"); }
+    }
     J::StringArray abrir (const J::File& arq)               // devolve plugins que nao carregaram
     {
         J::StringArray faltam; if (! valida (arq)) { faltam.add (J::String::fromUTF8 ("arquivo de sessão inválido")); return faltam; }
         auto x = J::parseXML (arq); consoleNovo(); motor.segurar (true); pagina = x->getIntAttribute ("pagina");
-        std::vector<J::XmlElement*> es; for (auto* e : x->getChildWithTagNameIterator ("FAIXA")) es.push_back (e);
+        int topo = 0; std::vector<J::XmlElement*> es; for (auto* e : x->getChildWithTagNameIterator ("FAIXA")) es.push_back (e);
         { std::set<int> tem; for (auto* e : es) tem.insert (e->getIntAttribute ("id")); std::vector<int> fora; for (auto& f : motor.faixas) if (! tem.count (f->id)) fora.push_back (f->id); for (int i : fora) motor.remover (i); }      // canais excluidos continuam excluidos
         for (auto* e : es)
         {
             auto f = motor.achar (e->getIntAttribute ("id")); if (! f) continue;
-            f->nome = e->getStringAttribute ("nome").toStdString(); if (e->hasAttribute ("cor")) cores[f->id] = J::Colour::fromString (e->getStringAttribute ("cor")); f->dcas = (unsigned) e->getIntAttribute ("dcas"); f->saidaFis = e->getIntAttribute ("fis", -1); f->oculta = e->hasAttribute ("oculta");
-            f->trim = (float) e->getDoubleAttribute ("trim", 1); f->fader = (float) e->getDoubleAttribute ("fader", 1); f->pan = (float) e->getDoubleAttribute ("pan");
-            f->mudo = e->getBoolAttribute ("mudo"); f->fase = e->getBoolAttribute ("fase"); f->alvoDb = (float) e->getDoubleAttribute ("alvo", -12); f->usarAuto = e->getBoolAttribute ("auto", true); f->entradaL = e->getIntAttribute ("eL", -1); f->entradaR = e->getIntAttribute ("eR", -1);
-            if (f->tipo == Tipo::canal || f->tipo == Tipo::bus || f->tipo == Tipo::fx) f->saida = -1;       // solta tudo antes de religar
-            for (auto* p : e->getChildWithTagNameIterator ("INSERT"))
-            {
-                J::PluginDescription d; if (auto* c = p->getFirstChildElement()) d.loadFromXml (*c);
-                J::MemoryBlock m; m.fromBase64Encoding (p->getStringAttribute ("estado")); J::String erro;
-                if (auto i = inserir (*f, d, &m, erro)) { i->ligado = p->getBoolAttribute ("ligado", true); i->ativo = p->getBoolAttribute ("ativo", true); i->compensar = p->getBoolAttribute ("comp", true); if (! plug (i)->inst) faltam.add (d.name); }
-            }
+            porFaixa (*e, *f, faltam, topo);
         }
         for (auto* e : es)
         {
-            const int id = e->getIntAttribute ("id"); motor.definirSaida (id, e->getIntAttribute ("saida"));
-            for (auto* p : e->getChildWithTagNameIterator ("ENVIO")) if (auto v = motor.envio (id, p->getIntAttribute ("para"), true)) { v->nivel = (float) p->getDoubleAttribute ("nivel"); v->pre = p->getBoolAttribute ("pre"); }
+            porRotas (*e);
         }
+        uidTopo = std::max (topo, uidTopo); relogio.bpm = x->getDoubleAttribute ("bpm", 120); cenaComPlugins = x->getBoolAttribute ("cenaPlugins", true);
+        for (auto* e : x->getChildWithTagNameIterator ("ATALHO")) { const int k = e->getIntAttribute ("n", -1); if (k < 0 || k > 15) continue; auto& a = atalhos[(size_t) k]; a.nome = e->getStringAttribute ("nome"); a.temCor = e->hasAttribute ("cor"); if (a.temCor) a.cor = J::Colour::fromString (e->getStringAttribute ("cor")); a.tipo = e->getIntAttribute ("tipo"); a.valor = e->getIntAttribute ("valor"); for (auto& s : J::StringArray::fromTokens (e->getStringAttribute ("alvos"), false)) a.alvos.push_back (s.getIntValue()); a.tecla = { e->getIntAttribute ("cod", -1), e->getIntAttribute ("mods"), e->getStringAttribute ("tecla") }; }
+        if (x->getChildByName ("CENA")) lerCenas (*x); else if (arq == arquivo) if (auto c = J::parseXML (arqCenas())) lerCenas (*c); cenaAtual = x->getIntAttribute ("cena", -1); if (cenaAtual >= (int) cenas.size()) cenaAtual = -1;
+        if (x->getChildByName ("FIXA")) for (auto& v : fixas) v.clear();
+        for (auto* e : x->getChildWithTagNameIterator ("FIXA")) { const int p = e->getIntAttribute ("n", -1); if (p >= 0 && p < 8) for (auto& s : J::StringArray::fromTokens (e->getStringAttribute ("ids"), false)) if (existe (s.getIntValue())) fixas[(size_t) p].push_back (s.getIntValue()); }
+        for (auto& v : fixas) v.erase (std::remove_if (v.begin(), v.end(), [this] (int i) { return ! existe (i); }), v.end());
+        for (auto& f : motor.faixas) naCasa (f->id); for (auto& d : motor.dca) if (! d->oculta) naCasa (d->id);      // ninguem fica sem pagina
         paginas.clear(); for (auto* e : x->getChildWithTagNameIterator ("PAGINA")) { Pagina p { e->getStringAttribute ("nome"), {} }; for (auto& t : J::StringArray::fromTokens (e->getStringAttribute ("ids"), false)) if (motor.achar (t.getIntValue())) p.ids.push_back (t.getIntValue()); paginas.push_back (p); }
         motor.segurar (false); sujo = false; return faltam;
     }
@@ -294,7 +407,7 @@ public:
         k = 0; auto b = d->getActiveOutputChannels(); for (int c = 0; c <= b.getHighestBit() && k < 256; ++c) if (b[c]) mapaS[(size_t) k++] = c; nS = k;
         if (ajustandoPlaca) desejada = d->getName();
         certa = desejada.isNotEmpty() && d->getName().contains (desejada);
-        motor.preparar (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples());
+        relogio.taxa = d->getCurrentSampleRate(); motor.preparar (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples());
     }
     void audioDeviceStopped() override {}
     void audioDeviceIOCallbackWithContext (const float* const* in, int ni, float* const* out, int no, int n, const J::AudioIODeviceCallbackContext&) override
@@ -304,7 +417,7 @@ public:
         if (! certa) return;                               // caiu para outra placa: silencio, nunca microfonia
         const float* e[256] {}; for (int k = 0; k < std::min (ni, nE); ++k) if (mapaE[(size_t) k] < 256) e[mapaE[(size_t) k]] = in[k];
         float* s[256] {}; for (int k = 0; k < std::min (no, nS); ++k) if (mapaS[(size_t) k] < 256) s[mapaS[(size_t) k]] = out[k];
-        motor.processar (e, 256, s, 256, n);
+        motor.processar (e, 256, s, 256, n); relogio.pos.fetch_add (n, std::memory_order_relaxed);
     }
 
 private:

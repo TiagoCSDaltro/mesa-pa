@@ -75,6 +75,7 @@ struct Insert
     std::atomic<float> uso { 0.f };                 // parte do tempo de cada bloco gasta neste plugin (0 a 1)
     // so a tela; mudou, chame publicar():
     bool ativo = true;                              // falso = fora do caminho: nao gasta CPU nem latencia
+    int uid = 0;                                    // identidade fixa, para os atalhos
     bool compensar = true;                          // falso = as outras faixas nao esperam por este plugin
     // so a thread de audio:
     Atraso seco; int atual = -1;
@@ -138,6 +139,7 @@ struct Faixa
     std::vector<std::shared_ptr<Insert>> inserts;
     std::vector<std::shared_ptr<Envio>> envios;
     std::shared_ptr<Envio> principal = std::make_shared<Envio>();
+    bool safe = false;                              // cenas nao mexem nesta faixa
     bool oculta = false;                            // DCA excluido da mesa
     float vis[4] {}, seg = 0; unsigned tSeg = 0;    // niveis ja lidos para desenhar
     // tela escreve, audio le:
