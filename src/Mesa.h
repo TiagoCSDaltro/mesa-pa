@@ -420,6 +420,12 @@ public:
     }
     double ms (int amostras) const { return 1000.0 * amostras / motor.taxa(); }
     double latenciaPlacaMs() const { auto* d = placa.getCurrentAudioDevice(); return d ? 1000.0 * (d->getInputLatencyInSamples() + d->getOutputLatencyInSamples()) / d->getCurrentSampleRate() : 0; }
+    // Falhas: total desde que zerou e quantas no ultimo minuto
+    struct Falhas { int base = 0, visto = 0, baseEst = 0; std::vector<std::pair<J::uint32, int>> hist; J::Time ultima; bool teve = false; } fal;
+    void lerFalhas (int agora, J::uint32 t) { if (agora < fal.visto) { fal.base = 0; fal.visto = 0; fal.hist.clear(); } if (agora > fal.visto) { fal.hist.push_back ({ t, agora - fal.visto }); fal.ultima = J::Time::getCurrentTime(); fal.teve = true; fal.visto = agora; } while (! fal.hist.empty() && t - fal.hist.front().first > 60000) fal.hist.erase (fal.hist.begin()); }
+    int falhasNoMinuto() const { int s = 0; for (auto& h : fal.hist) s += h.second; return s; }
+    int falhasTotal() const { return std::max (0, fal.visto - fal.base); }
+    void zerarFalhas() { fal.base = fal.visto; fal.hist.clear(); fal.teve = false; fal.baseEst = estouros; piorBloco = 0.f; }
     int falhasDeAudio() const { return std::max (0, placa.getXRunCount()); }
 
     // -------- audio --------
@@ -432,14 +438,16 @@ public:
         relogio.taxa = d->getCurrentSampleRate(); motor.preparar (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples());
     }
     void audioDeviceStopped() override {}
+    std::atomic<int> estouros { 0 }; std::atomic<float> piorBloco { 0.f };      // blocos em que a mesa nao terminou a tempo, e o mais demorado (1 = todo o tempo do bloco)
     void audioDeviceIOCallbackWithContext (const float* const* in, int ni, float* const* out, int no, int n, const J::AudioIODeviceCallbackContext&) override
     {
-        const J::ScopedNoDenormals sem;
+        const J::ScopedNoDenormals sem; const auto t0 = std::chrono::steady_clock::now();
         for (int c = 0; c < no; ++c) if (out[c]) J::FloatVectorOperations::clear (out[c], n);
         if (! certa) return;                               // caiu para outra placa: silencio, nunca microfonia
         const float* e[256] {}; for (int k = 0; k < std::min (ni, nE); ++k) if (mapaE[(size_t) k] < 256) e[mapaE[(size_t) k]] = in[k];
         float* s[256] {}; for (int k = 0; k < std::min (no, nS); ++k) if (mapaS[(size_t) k] < 256) s[mapaS[(size_t) k]] = out[k];
         motor.processar (e, 256, s, 256, n); relogio.pos.fetch_add (n, std::memory_order_relaxed);
+        const float u = (float) (std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() * relogio.taxa / std::max (1, n)); if (u > 1.f) estouros.fetch_add (1, std::memory_order_relaxed); if (u > piorBloco.load (std::memory_order_relaxed)) piorBloco.store (u, std::memory_order_relaxed);
     }
 
 private:

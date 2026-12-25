@@ -160,3 +160,47 @@ struct PainelRotas : J::Component                    // tudo o que entra, sai e 
     void paint (J::Graphics& g) override { g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.f)); const auto col = FaixaUI::colunas (vp.getMaximumVisibleWidth()); const char* n[] { "Faixa", "Entrada", "Sai para", "Envios (clique para criar, arraste para o nível)", "DCA" }; for (int i = 0; i < 5; ++i) g.drawText (U (n[i]), col[(size_t) i].withY (0).withHeight (26), J::Justification::centredLeft); }
     void resized() override { vp.setBounds (getLocalBounds().withTrimmedTop (28)); c.setSize (vp.getMaximumVisibleWidth(), (int) ls.size() * 44); for (int i = 0; i < (int) ls.size(); ++i) ls[(size_t) i]->setBounds (0, i * 44, c.getWidth(), 40); }
 };
+
+struct MudosDca : J::Component, J::SettableTooltipClient       // mute dos 10 DCAs, sempre a mao no alto da tela
+{
+    Mesa& m; std::function<void()> mudou, verDcas; int sobre = -1; J::String ant; MudosDca (Mesa& x) : m (x) {}
+    J::Rectangle<int> tec (int i) const { const int w = getWidth() / kDcas; return { i * w, 13, w - 3, getHeight() - 13 }; }
+    void medir() { J::String k; for (int i = 0; i < kDcas; ++i) { auto& d = *m.motor.dca[(size_t) i]; k << (d.mudo ? "1" : "0") << (d.oculta ? "x" : "") << d.nome.c_str() << m.cor (d.id).toString(); } if (k != ant) { ant = k; repaint(); } }
+    void paint (J::Graphics& g) override
+    {
+        g.setColour (Cor::fraco); g.setFont (J::FontOptions (9.f)); g.drawText ("MUTE DOS DCAS", 0, 0, getWidth(), 12, J::Justification::centredLeft);
+        for (int i = 0; i < kDcas; ++i)
+        {
+            auto& d = *m.motor.dca[(size_t) i]; auto r = tec (i).toFloat().reduced (.5f); const bool on = d.mudo && ! d.oculta, cor = m.cores.count (d.id) > 0; if (d.oculta) { g.setColour (Cor::escuro ? J::Colours::black.withAlpha (.25f) : Cor::medidor); g.fillRoundedRectangle (r, 4); continue; }
+            auto c = on ? J::Colour (0xffe5453c) : sobre == i ? Cor::campo.brighter (.12f) : Cor::campo; if (on) { g.setColour (c.withAlpha (.3f)); g.fillRoundedRectangle (r.expanded (1.5f), 5); } g.setGradientFill (J::ColourGradient::vertical (c.brighter (.12f), r.getY(), c.darker (.2f), r.getBottom())); g.fillRoundedRectangle (r, 4); g.setColour (J::Colours::black.withAlpha (Cor::escuro ? .55f : .15f)); g.drawRoundedRectangle (r, 4, 1);
+            if (cor) { g.setColour (m.cor (d.id)); g.fillRoundedRectangle (r.getX() + 4, r.getBottom() - 4, r.getWidth() - 8, 2.5f, 1.2f); }
+            g.setColour (on ? J::Colours::white : Cor::texto); const bool nome = ! d.nome.empty(); g.setFont (J::FontOptions (14.f, J::Font::bold)); g.drawText (J::String (i + 1), nome ? r.withTrimmedBottom (13) : r.withTrimmedBottom (cor ? 3 : 0), J::Justification::centred); if (nome) { g.setFont (J::FontOptions (8.5f)); g.drawFittedText (U (d.nome.c_str()), r.toNearestInt().removeFromBottom (15).withTrimmedBottom (4).reduced (1, 0), J::Justification::centred, 1, .6f); }
+        }
+    }
+    int achar (J::Point<int> p) const { for (int i = 0; i < kDcas; ++i) if (tec (i).contains (p)) return i; return -1; }
+    void apertar (int i) { auto& d = *m.motor.dca[(size_t) i]; if (d.oculta) return; d.mudo = ! d.mudo; m.sujo = true; if (mudou) mudou(); repaint(); }
+    void mouseMove (const J::MouseEvent& e) override { const int s = achar (e.getPosition()); if (s != sobre) { sobre = s; setTooltip (s < 0 ? J::String() : U (rotulo (*m.motor.dca[(size_t) s]).c_str())); repaint(); } }
+    void mouseExit (const J::MouseEvent&) override { sobre = -1; repaint(); }
+    void mouseUp (const J::MouseEvent& e) override { const int i = achar (e.getPosition()); if (i < 0 || i != achar (e.getMouseDownPosition())) return; if (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 600) { if (verDcas) verDcas(); } else apertar (i); }
+};
+
+struct PainelFalhas : J::Component, J::Timer
+{
+    Mesa& m; J::TextButton zera { "Zerar contagem" }; PainelFalhas (Mesa& x) : m (x) { addAndMakeVisible (zera); zera.onClick = [this] { m.zerarFalhas(); repaint(); }; setSize (500, 350); startTimer (500); }
+    void timerCallback() override { repaint(); }
+    static J::String dica (int minuto, int total, int estouros, float pior, int buffer)
+    {
+        if (minuto == 0) return total ? U ("Agora está limpo. As falhas anteriores já passaram: costumam acontecer ao abrir plugins, trocar o buffer ou carregar a sessão.") : U ("Nenhuma falha. Está tudo certo.");
+        if (estouros > 0 || pior > .95f) return U ("A mesa não está terminando a conta a tempo. ") + (buffer < 256 ? U ("Suba o buffer para ") + J::String (std::max (64, buffer * 2)) + U (" em Ajustes > Placa de som") : U ("Deixe inativo algum plugin pesado")) + U (" e zere a contagem para comparar.");
+        return U ("O processamento está em dia, então a falha vem da placa ou da conexão. Use a mesma interface na entrada e na saída, confira a taxa (48 kHz nos dois lados) e, no Dante, a latência do Virtual Soundcard.");
+    }
+    void paint (J::Graphics& g) override
+    {
+        g.fillAll (Cor::fundo); auto r = getLocalBounds().reduced (16); const int mi = m.falhasNoMinuto(), to = m.falhasTotal(), es = m.estouros - m.fal.baseEst; auto* d = m.placa.getCurrentAudioDevice(); const int b = d ? d->getCurrentBufferSizeSamples() : 0; const float pior = m.piorBloco;
+        g.setColour (Cor::texto); g.setFont (J::FontOptions (21.f, J::Font::bold)); g.drawText (mi == 0 ? U ("Sem falhas no último minuto") : J::String (mi) + (mi == 1 ? U (" falha no último minuto") : U (" falhas no último minuto")), r.removeFromTop (30), J::Justification::centredLeft); r.removeFromTop (6);
+        g.setFont (J::FontOptions (14.f)); auto l = [&] (const J::String& a, const J::String& v) { auto q = r.removeFromTop (25); g.setColour (Cor::fraco); g.drawText (a, q.removeFromLeft (270), J::Justification::centredLeft); g.setColour (Cor::texto); g.drawText (v, q, J::Justification::centredLeft); };
+        l (U ("Total desde que abriu ou zerou"), J::String (to)); l (U ("Última falha"), m.fal.teve ? m.fal.ultima.formatted ("%H:%M:%S") : U ("—")); l (U ("Vezes que a mesa passou do tempo"), J::String (es)); l (U ("Bloco mais demorado"), J::String (pior * 100, 0) + U ("% do tempo disponível")); l ("Buffer", b ? J::String (b) : U ("—"));
+        r.removeFromTop (8); g.setColour (Cor::texto); g.drawFittedText (dica (mi, to, es, pior, b), r.removeFromTop (72), J::Justification::topLeft, 4); g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.5f)); g.drawFittedText (U ("Cada falha é um pedacinho de som que não chegou a tempo. Pode dar um estalo."), r.withTrimmedRight (170), J::Justification::bottomLeft, 2);
+    }
+    void resized() override { zera.setBounds (getLocalBounds().reduced (16).removeFromBottom (34).removeFromRight (150)); }
+};

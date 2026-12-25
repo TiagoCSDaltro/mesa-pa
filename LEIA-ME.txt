@@ -25,6 +25,8 @@ MENU LATERAL: Mesa, Canal (rack), Cenas, Rotas e Ajustes (placa, plugins, tema e
 ENVIOS: na faixa, clique no "+" e escolha o reverb ou o grupo. Arraste para o lado para dar nivel. Botao direito: 0 dB, PRE, trocar, tirar. Nasce fechado.
 ARRASTAR: segure o nome da faixa e leve para o lado. Para outra pagina, pare em cima do nome dela. Grupo, FX e DCA continuam tambem na pagina deles.
 PLUGINS: segure o plugin e leve para outro canal. Segurando Option, copia com o mesmo ajuste. Para outra pagina, pare em cima do nome dela.
+MUTE DOS DCAS: os 10 botoes do alto. Botao direito abre a pagina DCA.
+FALHAS: mostra as do ultimo minuto. Clique para ver o total, a causa provavel e zerar.
 NOMES: dois cliques no nome, digite, Tab vai para o proximo. Botao direito no nome: cor, limpar (plugins ou tudo), SAFE, excluir.
 CENAS: guardam fader, mute, pan, fase, saida, envios, DCA e plugins. Nao mexem em nome, cor, entrada nem trim. Faixa SAFE fica de fora.
   Em arquivo: Salvar todas, ou os tres pontos da cena > Salvar esta cena no computador. Abrir arquivo traz de volta para a lista.
