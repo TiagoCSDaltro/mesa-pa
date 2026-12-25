@@ -26,6 +26,7 @@ inline bool gravarSeguro (const J::XmlElement& x, const J::File& f)   // nunca d
 struct Plugin : Processador
 {
     J::PluginDescription desc; J::MemoryBlock estado;
+    J::MemoryBlock ab[2]; int lado = 0;                              // comparacao A/B (so enquanto aberto)
     std::unique_ptr<J::AudioPluginInstance> inst;
     J::AudioBuffer<float> buf; J::MidiBuffer midi; int ent = 0, sai = 0;
 
@@ -64,6 +65,8 @@ struct Plugin : Processador
         J::FloatVectorOperations::copy (r, b.getReadPointer (sai > 1 ? 1 : 0), n);
     }
     int latencia() const override { return inst ? inst->getLatencySamples() : 0; }
+    void porEstado (const J::MemoryBlock& b) { if (inst && b.getSize()) { inst->setStateInformation (b.getData(), (int) b.getSize()); lerEstado(); } }
+    void trocarAB() { lerEstado(); ab[lado] = estado; lado ^= 1; if (ab[lado].getSize()) porEstado (ab[lado]); }
     void lerEstado() { if (inst) { estado.reset(); inst->getStateInformation (estado); } }
 };
 inline Plugin* plug (const std::shared_ptr<Insert>& i) { return static_cast<Plugin*> (i->proc.get()); }

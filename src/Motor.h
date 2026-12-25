@@ -59,8 +59,17 @@ private:
     int pos = 0;
 };
 
+struct Medidor
+{
+    std::atomic<float> pico { 0.f };
+    void anotar (float v) { float a = pico.load (std::memory_order_relaxed);
+                            while (v > a && ! pico.compare_exchange_weak (a, v, std::memory_order_relaxed)) {} }
+    float pegar() { return pico.exchange (0.f, std::memory_order_relaxed); }
+};
+
 struct Insert
 {
+    Medidor antes, depois;                          // pico na entrada e na saida do plugin
     std::unique_ptr<Processador> proc;
     std::atomic<bool> ligado { true }, falhou { false };
     std::atomic<float> uso { 0.f };                 // parte do tempo de cada bloco gasta neste plugin (0 a 1)
@@ -74,10 +83,11 @@ struct Insert
 
     void processar (float* l, float* r, int n, int lat, double sr)
     {
-        const auto t0 = std::chrono::steady_clock::now(); rodar (l, r, n, lat);
-        const float u = (float) (std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() * sr / n), a = uso.load (std::memory_order_relaxed); uso.store (a + (u - a) * .02f, std::memory_order_relaxed);
+        antes.anotar (maior (l, r, n)); const auto t0 = std::chrono::steady_clock::now(); rodar (l, r, n, lat);
+        const float u = (float) (std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() * sr / n), a = uso.load (std::memory_order_relaxed); uso.store (a + (u - a) * .02f, std::memory_order_relaxed); depois.anotar (maior (l, r, n));
     }
 private:
+    static float maior (const float* l, const float* r, int n) { float m = 0; for (int i = 0; i < n; ++i) m = std::max ({ m, std::abs (l[i]), std::abs (r[i]) }); return m; }
     void rodar (float* l, float* r, int n, int lat)
     {
         seco.gravar (l, r, n);
@@ -111,14 +121,6 @@ private:
 };
 
 enum class Tipo { canal, bus, master, fx, matriz, dca };
-
-struct Medidor
-{
-    std::atomic<float> pico { 0.f };
-    void anotar (float v) { float a = pico.load (std::memory_order_relaxed);
-                            while (v > a && ! pico.compare_exchange_weak (a, v, std::memory_order_relaxed)) {} }
-    float pegar() { return pico.exchange (0.f, std::memory_order_relaxed); }
-};
 
 struct Envio                                        // ligacao de uma faixa para outra
 {

@@ -4,7 +4,7 @@ INSTALAR OU ATUALIZAR: feche a Mesa PA e rode no Terminal   bash "COMPILAR_NO_MA
 
 CONSOLE: 64 canais, 16 grupos, 8 FX, 6 matrizes, 10 DCAs e P.A. 8 inserts por faixa.
 Vem tudo cru: sem nome, sem cor e sem entrada.
-Clique na plaqueta abre a pagina do canal, com o rack: latencia e CPU de cada plugin. Botao direito na plaqueta: nome, cor, excluir. Adicionar: o quadro com + no fim da pagina. Botao direito na pagina: adicionar ou excluir todos.
+Clique na plaqueta abre o rack do canal, com o plugin aberto dentro da mesa. Arraste para mudar a ordem; Ajuste A/B compara; Copiar e Colar ajuste levam para outro canal. Plugin que nao cabe abre em janela. Botao direito na plaqueta: nome, cor, excluir. Adicionar: o quadro com + no fim da pagina. Botao direito na pagina: adicionar ou excluir todos.
 Entradas de uma vez: Sessao > Entradas dos canais > Ligar em sequencia. Tema claro, escuro ou outra cor: botao Tema.
 PAGINAS (embaixo): "+" cria uma pagina sua, misturando canais, grupos, FX e DCAs.
   Botao direito na pagina: escolher canais, renomear, mover, apagar. Botao direito na plaqueta: mover dentro da pagina ou tirar dela.
