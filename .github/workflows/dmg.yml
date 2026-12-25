@@ -34,4 +34,4 @@ jobs:
           ditto -c -k --keepParent "$APP" "MesaPA-$VERSAO.zip"
       - name: Publicar
         if: contains(github.event.head_commit.message, '[publicar]')
-        run: gh release create "v$VERSAO" "MesaPA-$VERSAO.dmg" "MesaPA-$VERSAO.zip" --target "$GITHUB_SHA" --title "Mesa PA $VERSAO" --notes "$(git log -1 --pretty=%B)"
+        run: gh release create "v$VERSAO" "MesaPA-$VERSAO.dmg" "MesaPA-$VERSAO.zip" --target "$GITHUB_SHA" --title "Mesa PA $VERSAO" --notes "$(git log -1 --pretty=%b | sed "s, *\[publicar\],,")"
