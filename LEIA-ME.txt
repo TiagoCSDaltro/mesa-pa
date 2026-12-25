@@ -3,11 +3,11 @@ MESA PA (nome provisorio) - uso pessoal. AINDA NAO USAR EM CULTO.
 INSTALAR OU ATUALIZAR: feche a Mesa PA e rode no Terminal   bash "COMPILAR_NO_MAC.command"   de dentro desta pasta.
 
 CONSOLE: 64 canais, 16 grupos, 8 FX, 6 matrizes, 10 DCAs e P.A. 8 inserts por faixa.
-Vem tudo cru: sem nome, sem cor e sem entrada. Clique na plaqueta da faixa para dar nome e cor.
-Excluir: clique na plaqueta > Excluir. Adicionar: o quadro com + no fim da pagina. Botao direito na pagina: adicionar ou excluir todos.
+Vem tudo cru: sem nome, sem cor e sem entrada.
+Clique na plaqueta abre a pagina do canal, com o rack: latencia e CPU de cada plugin. Botao direito na plaqueta: nome, cor, excluir. Adicionar: o quadro com + no fim da pagina. Botao direito na pagina: adicionar ou excluir todos.
 Entradas de uma vez: Sessao > Entradas dos canais > Ligar em sequencia. Tema claro, escuro ou outra cor: botao Tema.
 PAGINAS (embaixo): "+" cria uma pagina sua, misturando canais, grupos, FX e DCAs.
-  Botao direito na pagina: escolher canais, renomear, mover, apagar. Clique no nome da faixa: mover dentro da pagina, renomear, cor.
+  Botao direito na pagina: escolher canais, renomear, mover, apagar. Botao direito na plaqueta: mover dentro da pagina ou tirar dela.
 
 PRIMEIRO TESTE (caixas baixas):
 1. Placa de som: mesma interface na entrada e na saida; buffer 64. Nada toca antes disso.
@@ -15,10 +15,12 @@ PRIMEIRO TESTE (caixas baixas):
 3. Confira as entradas de cada canal. Canal sem entrada nao gasta processador. Canais nascem com o fader fechado.
 4. Botao colorido = saida. "Env" = envios para grupos, FX e matrizes (POS segue o fader, PRE nao). "DCA" = em quais DCAs entra.
 5. Compressao paralela: envie os canais (Env) para um grupo livre, com o compressor nele, e mande esse grupo para o grupo principal.
-6. Insert vazio: clique abre a busca. Digite parte do nome (4kb acha 4K B) e Enter coloca. A foto entra na primeira vez que o plugin abre, ou use Escolher foto.
+6. Insert vazio: clique abre a busca. Digite parte do nome (4kb acha 4K B) e Enter coloca.
    Insert cheio: clique abre; bolinha liga/desliga; botao direito tira ou move.
 7. Duplo clique volta trim, pan, fader e envio para zero.
 
+LATENCIA: clique no visor LATENCIA TOTAL para ver quais plugins atrasam a mesa. Botao direito no plugin: compensacao ligada ou desligada, ou deixar inativo.
+  Compensacao desligada nao adianta o canal: so faz os outros nao esperarem por ele. No P.A. nao se aplica.
 AUTOTRIM: mude o alvo no botao do canal ou no painel (- e +, ou clique no numero para digitar). Medir (30 s) mostra o resultado; o som so muda em Aplicar trims.
 SE CAIR: reabre sozinha. Depois de 3 quedas seguidas abre sem plugins, com os ajustes guardados.
 Os ajustes dos plugins sao salvos ao fechar a janela do plugin ou em Salvar.

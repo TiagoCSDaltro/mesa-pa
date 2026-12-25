@@ -60,6 +60,13 @@ int main()
     t.m.inserir (*fx, std::make_unique<Lat> (3000)); t.m.envio (c->id, fx->id, true)->nivel = 1.f; t.estavel(); OK (t.m.latenciaPlugins() == 250, "reverb lento nao atrasa a mesa");
     OK (! t.m.podeEnviar (bat->id, par->id) && ! t.m.podeEnviar (t.m.master->id, bat->id) && t.m.podeEnviar (t.m.master->id, mt->id), "envios em circulo bloqueados");
     t.m.tirarEnvio (c->id, fx->id); t.m.envio (0, mt->id, true)->nivel = 0.5f; mt->saidaFis = 0; t.m.master->saidaFis = -1; OK (perto (t.estavel(), 0.1f), "P.A. para matriz, em outra saida"); }
+  { // compensacao por plugin
+    Rig t (2); auto a = t.m.adicionar (Tipo::canal, "a"), b = t.m.adicionar (Tipo::canal, "b"); DE (t, a, 0); DE (t, b, 1); auto i = t.m.inserir (*a, std::make_unique<Lat> (200));
+    auto onde = [&] { t.dc (0); t.estavel(); for (auto& x : t.in) x[0] = .1f; std::vector<int> v; for (int k = 0; k < 12; ++k) { t.bloco(); for (int j = 0; j < 64; ++j) if (std::abs (t.L[(size_t) j]) > 1e-6f) v.push_back (k * 64 + j); t.dc (0); } return v; };
+    OK ((onde() == std::vector<int> { 200 }) && t.m.latenciaPlugins() == 200, "compensado: os dois canais chegam juntos");
+    i->compensar = false; t.m.publicar(); OK ((onde() == std::vector<int> { 0, 200 }) && t.m.latenciaPlugins() == 0 && t.m.latenciaMaisLento() == 200 && t.m.latenciaDe (a->id) == 200, "sem compensar: o outro canal nao espera, este continua atrasado");
+    auto g = t.m.inserir (*t.m.master, std::make_unique<Lat> (50)); g->compensar = false; t.m.publicar(); OK ((onde() == std::vector<int> { 50, 250 }) && t.m.latenciaPlugins() == 50 && t.m.latenciaMaisLento() == 250, "plugin no P.A. sempre conta: todo o som passa por ele");
+    OK (t.m.noCaminhoMaisLento (a->id) && ! t.m.noCaminhoMaisLento (b->id), "acha o caminho mais lento"); i->ativo = g->ativo = false; t.m.publicar(); OK ((onde() == std::vector<int> { 0 }) && t.m.latenciaMaisLento() == 0, "plugin inativo nao gasta latencia"); }
   for (int modo = 0; modo < 3; ++modo) { Rig t (1); auto c = t.m.adicionar (Tipo::canal, "x"); DE (t, c, 0); auto i = t.m.inserir (*c, std::make_unique<Ruim> (modo));
     t.dc (0.2f); OK (perto (t.estavel(), 0.2f) && i->falhou, modo == 0 ? "plugin que solta NaN e isolado, som continua" : modo == 1 ? "plugin que estoura e isolado, som continua" : "plugin que lanca erro e isolado, som continua"); }
   { Rig t (1); auto c = t.m.adicionar (Tipo::canal, "x"); DE (t, c, 0); t.dc (0.5f); t.estavel(); float ant = t.L[63], salto = 0; c->fader = 0;

@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -61,12 +63,22 @@ struct Insert
 {
     std::unique_ptr<Processador> proc;
     std::atomic<bool> ligado { true }, falhou { false };
+    std::atomic<float> uso { 0.f };                 // parte do tempo de cada bloco gasta neste plugin (0 a 1)
+    // so a tela; mudou, chame publicar():
+    bool ativo = true;                              // falso = fora do caminho: nao gasta CPU nem latencia
+    bool compensar = true;                          // falso = as outras faixas nao esperam por este plugin
     // so a thread de audio:
     Atraso seco; int atual = -1;
     float mistura = 1.f;
     std::vector<float> sl = std::vector<float> (kBlocoMax), sr = std::vector<float> (kBlocoMax);
 
-    void processar (float* l, float* r, int n, int lat)
+    void processar (float* l, float* r, int n, int lat, double sr)
+    {
+        const auto t0 = std::chrono::steady_clock::now(); rodar (l, r, n, lat);
+        const float u = (float) (std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() * sr / n), a = uso.load (std::memory_order_relaxed); uso.store (a + (u - a) * .02f, std::memory_order_relaxed);
+    }
+private:
+    void rodar (float* l, float* r, int n, int lat)
     {
         seco.gravar (l, r, n);
         seco.ler (sl.data(), sr.data(), n, lat, atual);
@@ -95,7 +107,6 @@ struct Insert
         }
         mistura = fim;
     }
-private:
     void copiarSeco (float* l, float* r, int n) { std::copy_n (sl.data(), n, l); std::copy_n (sr.data(), n, r); }
 };
 
@@ -257,15 +268,15 @@ public:
         for (size_t i = 0; i < ordem.size(); ++i) for (auto& x : lig[(size_t) ordem[i]]) if (--grau[(size_t) x.d] == 0) ordem.push_back (x.d);
 
         // canal sem entrada e grupo que ninguem alimenta nao gastam processador nem somam atraso
-        std::vector<char> ativo ((size_t) q); std::vector<int> chega ((size_t) q), sai ((size_t) q), pos ((size_t) q, -1);
+        std::vector<char> ativo ((size_t) q); std::vector<int> chega ((size_t) q), sai ((size_t) q), pos ((size_t) q, -1), extra ((size_t) q), real ((size_t) q), veio ((size_t) q, -1);
         for (int i = 0; i < q; ++i) ativo[(size_t) i] = todas[(size_t) i] == master || (todas[(size_t) i]->tipo == Tipo::canal && todas[(size_t) i]->entradaL >= 0);
         auto g = std::make_unique<Grafo>(); int nl = 0;
         for (int i : ordem)
         {
             if (! ativo[(size_t) i]) continue;
-            auto& f = todas[(size_t) i]; No no; no.f = f; no.ins = f->inserts; int t = chega[(size_t) i];
-            for (auto& s : no.ins) { const int x = std::clamp (s->proc->latencia(), 0, kAtrasoMax); no.lat.push_back (x); t += x; }
-            sai[(size_t) i] = t; pos[(size_t) i] = (int) g->nos.size(); ++nl;
+            auto& f = todas[(size_t) i]; No no; no.f = f; int t = chega[(size_t) i], fora = 0;
+            for (auto& s : f->inserts) if (s->ativo) { const int x = std::clamp (s->proc->latencia(), 0, kAtrasoMax); no.ins.push_back (s); no.lat.push_back (x); if (s->compensar || f == master || f->tipo == Tipo::matriz) t += x; else fora += x; }
+            sai[(size_t) i] = t; extra[(size_t) i] = fora; pos[(size_t) i] = (int) g->nos.size(); ++nl;
             for (auto& x : lig[(size_t) i]) { ativo[(size_t) x.d] = 1; if (f->tipo != Tipo::fx) chega[(size_t) x.d] = std::max (chega[(size_t) x.d], t); }   // efeito nao segura a mesa
             g->nos.push_back (std::move (no));
         }
@@ -273,11 +284,22 @@ public:
             if (pos[(size_t) i] >= 0)
                 for (auto& x : lig[(size_t) i])
                     g->nos[(size_t) pos[(size_t) i]].lig.push_back ({ pos[(size_t) x.d], std::clamp (chega[(size_t) x.d] - sai[(size_t) i], 0, kAtrasoMax), x.e });
-        latenciaTotal = sai[(size_t) (q - 1)]; ativos = nl;
+        // tempo de verdade, contando tambem os plugins sem compensacao, e qual caminho e o mais lento
+        latFaixa.clear(); critico.clear();
+        for (int i : ordem)
+        {
+            if (pos[(size_t) i] < 0) continue; const auto k = (size_t) i; real[k] += sai[k] - chega[k] + extra[k]; latFaixa[todas[k]->id] = real[k]; if (todas[k]->tipo == Tipo::fx) continue;
+            for (auto& x : lig[k]) { const int v = real[k] + std::clamp (chega[(size_t) x.d] - sai[k], 0, kAtrasoMax); if (veio[(size_t) x.d] < 0 || v > real[(size_t) x.d]) { real[(size_t) x.d] = v; veio[(size_t) x.d] = i; } }
+        }
+        for (int i = q - 1; i >= 0; i = veio[(size_t) i]) critico.insert (todas[(size_t) i]->id);
+        latenciaTotal = sai[(size_t) (q - 1)]; latenciaPior = real[(size_t) (q - 1)]; ativos = nl;
         delete pendente.exchange (g.release(), std::memory_order_acq_rel);
     }
     void recolher() { delete aposentado.exchange (nullptr, std::memory_order_acq_rel); }
-    int latenciaPlugins() const { return latenciaTotal; }
+    int latenciaPlugins() const { return latenciaTotal; }                  // o que a mesa toda espera
+    int latenciaMaisLento() const { return latenciaPior; }                 // caminho mais atrasado de verdade
+    int latenciaDe (int id) const { auto i = latFaixa.find (id); return i == latFaixa.end() ? 0 : i->second; }   // da entrada ate a saida desta faixa
+    bool noCaminhoMaisLento (int id) const { return critico.count (id) > 0; }
     int faixasAtivas() const { return ativos; }
 
     // chamar so com o audio parado
@@ -337,7 +359,7 @@ private:
             for (int i = 0; i < n; ++i) { const float g = f.gTrim + (t1 - f.gTrim) * (float) (i + 1) / (float) n; l[i] *= g; r[i] *= g; }
             f.gTrim = t1; float a = 0, b = 0; picos (l, r, n, a, b); f.entrada[0].anotar (a); f.entrada[1].anotar (b);
 
-            for (size_t i = 0; i < no.ins.size(); ++i) no.ins[i]->processar (l, r, n, no.lat[i]);
+            for (size_t i = 0; i < no.ins.size(); ++i) no.ins[i]->processar (l, r, n, no.lat[i], sr);
 
             float g = f.fader.load (rx); bool mudo = f.mudo.load (rx);
             for (unsigned m = f.dcas.load (rx), i = 0; i < kDcas; ++i) if (m >> i & 1u) { g *= dca[i]->fader.load (rx); mudo |= dca[i]->mudo.load (rx); }
@@ -379,7 +401,7 @@ private:
     static float passo (float g0, float alvo, float k) { const float g = g0 + (alvo - g0) * k; return std::abs (g - alvo) < 1e-5f ? alvo : g; }
     static void picos (const float* l, const float* r, int n, float& a, float& b) { a = b = 0; for (int i = 0; i < n; ++i) { a = std::max (a, std::abs (l[i])); b = std::max (b, std::abs (r[i])); } }
 
-    double sr = 48000; int bloco = 512, proximo = 1, latenciaTotal = 0, ativos = 0; bool segurando = false;
+    double sr = 48000; int bloco = 512, proximo = 1, latenciaTotal = 0, latenciaPior = 0, ativos = 0; std::map<int, int> latFaixa; std::set<int> critico; bool segurando = false;
     std::atomic<Grafo*> pendente { nullptr }, aposentado { nullptr };
     Grafo* corrente = nullptr; long long conta = 0; float abre = 0.f; float tl[kBlocoMax] {}, tr[kBlocoMax] {};
 };

@@ -156,8 +156,9 @@ struct Varredura : J::Thread
 };
 
 // ---------- fotos dos plugins ----------
-struct Fotos
+struct Fotos                                         // DESLIGADO por enquanto, a pedido: nada e capturado, lido nem mostrado
 {
+    static constexpr bool ligado = false;
     static J::File arq (const J::PluginDescription& d) { return pastaDados().getChildFile ("fotos").getChildFile (J::File::createLegalFileName (d.name + " - " + d.manufacturerName) + ".png"); }
     static std::map<J::String, J::Image>& cache() { static std::map<J::String, J::Image> c; return c; }
     static J::Image pegar (const J::PluginDescription& d)
@@ -184,7 +185,7 @@ struct JanelaPlugin : J::DocumentWindow, J::Timer
     {
         auto* p = plug (ins)->inst.get(); auto* e = p->createEditorIfNeeded(); if (! e) e = new J::GenericAudioProcessorEditor (*p);
         setUsingNativeTitleBar (true); setContentOwned (e, true); setResizable (e->isResizable(), false); setAlwaysOnTop (true); centreWithSize (getWidth(), getHeight()); setVisible (true);
-        if (! Fotos::arq (plug (ins)->desc).existsAsFile()) startTimer (1800);      // primeira vez: tira a foto do plugin sozinho
+        if (Fotos::ligado && ! Fotos::arq (plug (ins)->desc).existsAsFile()) startTimer (1800);      // primeira vez: tira a foto do plugin sozinho
     }
     ~JanelaPlugin() override { clearContentComponent(); }
     void timerCallback() override { stopTimer(); fotografar(); }
@@ -329,10 +330,10 @@ struct BuscaPlugins : J::Component, J::ListBoxModel, J::TextEditor::Listener, J:
         for (J::Component* c : { (J::Component*) &campo, (J::Component*) &marca, (J::Component*) &lista, (J::Component*) &por, (J::Component*) &foto, (J::Component*) &tirar }) addAndMakeVisible (c);
         campo.setFont (J::FontOptions (18.f)); campo.setTextToShowWhenEmpty (U ("Digite o nome: 4k b, cla, ssl…"), Cor::fraco); campo.setIndents (10, 8); campo.addListener (this); campo.setSelectAllWhenFocused (true);
         marca.addItem ("Todas as marcas", 1); J::StringArray ms; for (auto& d : todos) ms.addIfNotAlreadyThere (d.manufacturerName); ms.sortNatural(); ms.removeEmptyStrings(); for (int i = 0; i < ms.size(); ++i) marca.addItem (ms[i], i + 2); marca.setSelectedId (1, J::dontSendNotification); marca.onChange = [this] { filtrar(); };
-        lista.setRowHeight (58); por.onClick = [this] { usar(); }; por.setColour (J::TextButton::buttonColourId, Cor::destaque); por.setColour (J::TextButton::textColourOffId, J::Colours::white);
+        lista.setRowHeight (Fotos::ligado ? 58 : 44); por.onClick = [this] { usar(); }; por.setColour (J::TextButton::buttonColourId, Cor::destaque); por.setColour (J::TextButton::textColourOffId, J::Colours::white);
         foto.onClick = [this] { if (! atual()) return; auto d = *atual(); sel = std::make_unique<J::FileChooser> ("Foto de " + d.name, J::File::getSpecialLocation (J::File::userPicturesDirectory), "*.png;*.jpg;*.jpeg"); J::Component::SafePointer<BuscaPlugins> s (this);
             sel->launchAsync (J::FileBrowserComponent::openMode | J::FileBrowserComponent::canSelectFiles, [s, d] (const J::FileChooser& c) { if (s && c.getResult().existsAsFile()) { Fotos::guardar (d, J::ImageFileFormat::loadFrom (c.getResult())); s->mudou(); } }); };
-        tirar.onClick = [this] { if (auto* d = atual()) { Fotos::apagar (*d); mudou(); } }; setSize (860, 580); filtrar();
+        tirar.onClick = [this] { if (auto* d = atual()) { Fotos::apagar (*d); mudou(); } }; setSize (Fotos::ligado ? 860 : 600, 580); foto.setVisible (Fotos::ligado); filtrar();
     }
     const J::PluginDescription* atual() const { const int i = lista.getSelectedRow(); return J::isPositiveAndBelow (i, achados.size()) ? &achados.getReference (i) : nullptr; }
     void filtrar()
@@ -346,34 +347,35 @@ struct BuscaPlugins : J::Component, J::ListBoxModel, J::TextEditor::Listener, J:
         std::stable_sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a.first < b.first; }); for (auto& x : v) achados.add (x.second);
         lista.updateContent(); lista.selectRow (0); lista.scrollToEnsureRowIsOnscreen (0); mudou();
     }
-    void mudou() { const bool tem = atual() != nullptr; por.setEnabled (tem); foto.setEnabled (tem); tirar.setVisible (tem && Fotos::arq (*atual()).existsAsFile()); lista.repaint(); repaint(); }
+    void mudou() { const bool tem = atual() != nullptr; por.setEnabled (tem); foto.setEnabled (tem); tirar.setVisible (Fotos::ligado && tem && Fotos::arq (*atual()).existsAsFile()); lista.repaint(); repaint(); }
     void usar() { if (auto* d = atual()) { auto c = *d; auto f = escolheu; f (c); } }
     void textEditorTextChanged (J::TextEditor&) override { filtrar(); }
     void textEditorReturnKeyPressed (J::TextEditor&) override { usar(); }
     void textEditorEscapeKeyPressed (J::TextEditor&) override { if (campo.isEmpty()) { if (auto* w = findParentComponentOfClass<JanelaSolta>()) w->closeButtonPressed(); } else campo.clear(); }
     bool keyPressed (const J::KeyPress& k) override { const int d = k == J::KeyPress::downKey ? 1 : k == J::KeyPress::upKey ? -1 : 0; if (! d) return false; lista.selectRow (J::jlimit (0, std::max (0, achados.size() - 1), lista.getSelectedRow() + d)); return true; }
     void parentHierarchyChanged() override { J::Component::SafePointer<BuscaPlugins> s (this); J::MessageManager::callAsync ([s] { if (s && s->isShowing()) s->campo.grabKeyboardFocus(); }); }
-    bool isInterestedInFileDrag (const J::StringArray& f) override { return f.size() == 1 && J::File (f[0]).hasFileExtension ("png;jpg;jpeg"); }
+    bool isInterestedInFileDrag (const J::StringArray& f) override { return Fotos::ligado && f.size() == 1 && J::File (f[0]).hasFileExtension ("png;jpg;jpeg"); }
     void filesDropped (const J::StringArray& f, int, int) override { if (auto* d = atual()) { Fotos::guardar (*d, J::ImageFileFormat::loadFrom (J::File (f[0]))); mudou(); } }
     int getNumRows() override { return achados.size(); }
     void selectedRowsChanged (int) override { mudou(); }
     void listBoxItemDoubleClicked (int, const J::MouseEvent&) override { usar(); }
     static void semFoto (J::Graphics& g, J::Rectangle<float> q, const J::PluginDescription& d, float t)
     { const auto c = J::Colour::fromHSV ((float) (std::abs (d.manufacturerName.hashCode()) % 360) / 360.f, .45f, .5f, 1.f); g.setGradientFill (J::ColourGradient::vertical (c, q.getY(), c.darker (.5f), q.getBottom())); g.fillRoundedRectangle (q, 4); g.setColour (J::Colours::white); g.setFont (J::FontOptions (t, J::Font::bold)); g.drawText (d.name.substring (0, 2).toUpperCase(), q, J::Justification::centred); }
+    void paintOverChildren (J::Graphics& g) override { if (Fotos::ligado || ! achados.isEmpty()) return; g.setColour (Cor::fraco); g.setFont (J::FontOptions (14.f)); g.drawText (U ("Nenhum plugin com esse nome."), quadro, J::Justification::centred); }
     void paintListBoxItem (int i, J::Graphics& g, int w, int h, bool on) override
     {
         if (! J::isPositiveAndBelow (i, achados.size())) return; auto& d = achados.getReference (i); if (on) { g.setColour (Cor::destaque.withAlpha (.35f)); g.fillRoundedRectangle (3, 2, (float) w - 6, (float) h - 4, 5); }
-        J::Rectangle<float> q (9, 7, 72, (float) h - 14); auto im = Fotos::pegar (d); g.setOpacity (1.f); if (im.isValid()) g.drawImage (im, q, J::RectanglePlacement::centred); else semFoto (g, q, d, 15.f);
-        g.setColour (Cor::texto); g.setFont (J::FontOptions (15.f, J::Font::bold)); g.drawText (d.name, 92, 9, w - 150, 21, J::Justification::centredLeft, true); g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.f)); g.drawText (d.manufacturerName, 92, 30, w - 150, 17, J::Justification::centredLeft, true); g.drawText (d.pluginFormatName == "AudioUnit" ? "AU" : d.pluginFormatName, w - 54, 0, 44, h, J::Justification::centredRight);
+        const int x0 = Fotos::ligado ? 92 : 14, y0 = (h - 38) / 2; J::Rectangle<float> q (9, 7, 72, (float) h - 14); if (Fotos::ligado) { auto im = Fotos::pegar (d); g.setOpacity (1.f); if (im.isValid()) g.drawImage (im, q, J::RectanglePlacement::centred); else semFoto (g, q, d, 15.f); }
+        g.setColour (Cor::texto); g.setFont (J::FontOptions (15.f, J::Font::bold)); g.drawText (d.name, x0, y0, w - x0 - 58, 21, J::Justification::centredLeft, true); g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.f)); g.drawText (d.manufacturerName, x0, y0 + 21, w - x0 - 58, 17, J::Justification::centredLeft, true); g.drawText (d.pluginFormatName == "AudioUnit" ? "AU" : d.pluginFormatName, w - 54, 0, 44, h, J::Justification::centredRight);
     }
     void resized() override
     {
-        auto r = getLocalBounds().reduced (12); auto t = r.removeFromTop (38); marca.setBounds (t.removeFromRight (200)); t.removeFromRight (8); campo.setBounds (t); r.removeFromTop (10); auto d = r.removeFromRight (390); r.removeFromRight (12); lista.setBounds (r);
+        auto r = getLocalBounds().reduced (12); auto t = r.removeFromTop (38); marca.setBounds (t.removeFromRight (200)); t.removeFromRight (8); campo.setBounds (t); r.removeFromTop (10); if (! Fotos::ligado) { por.setBounds (r.removeFromBottom (40)); r.removeFromBottom (8); lista.setBounds (r); quadro = r; return; } auto d = r.removeFromRight (390); r.removeFromRight (12); lista.setBounds (r);
         por.setBounds (d.removeFromBottom (40)); d.removeFromBottom (8); auto b = d.removeFromBottom (28); tirar.setBounds (b.removeFromRight (100)); b.removeFromRight (6); foto.setBounds (b.removeFromRight (130)); d.removeFromBottom (8); quadro = d;
     }
     void paint (J::Graphics& g) override
     {
-        g.fillAll (Cor::fundo); auto q = quadro.toFloat(); g.setColour (Cor::cartao); g.fillRoundedRectangle (q, 6); auto* d = atual(); g.setColour (Cor::fraco); g.setFont (J::FontOptions (14.f));
+        g.fillAll (Cor::fundo); if (! Fotos::ligado) return; auto q = quadro.toFloat(); g.setColour (Cor::cartao); g.fillRoundedRectangle (q, 6); auto* d = atual(); g.setColour (Cor::fraco); g.setFont (J::FontOptions (14.f));
         if (! d) { g.drawText (todos.isEmpty() ? U ("Clique em \"Buscar plugins\" na barra de cima.") : U ("Nenhum plugin com esse nome."), q, J::Justification::centred); return; }
         auto base = q.reduced (12); auto tx = base.removeFromBottom (74); auto im = Fotos::pegar (*d); g.setOpacity (1.f); if (im.isValid()) g.drawImage (im, base, J::RectanglePlacement::centred); else semFoto (g, base.withSizeKeepingCentre (base.getWidth() * .7f, base.getHeight() * .6f), *d, 64.f);
         g.setColour (Cor::texto); g.setFont (J::FontOptions (20.f, J::Font::bold)); g.drawText (d->name, tx.removeFromTop (28), J::Justification::centred, true); g.setColour (Cor::fraco); g.setFont (J::FontOptions (13.f)); g.drawText (d->manufacturerName + "   |   " + (d->pluginFormatName == "AudioUnit" ? "AU" : d->pluginFormatName) + "   |   " + d->version, tx.removeFromTop (20), J::Justification::centred, true);
@@ -396,6 +398,63 @@ struct FaixaUI : J::Component
     bool e (Tipo t) const { return f->tipo == t; }
     void textos(); void medir(); void resized() override; void paint (J::Graphics&) override; void paintOverChildren (J::Graphics&) override; void mouseUp (const J::MouseEvent&) override;
     void menuNome(); void menuAlvo(); void menuEntrada(); void menuSaida(); void menuDca(); void menuInsert (int); void menuPlugins();
+};
+
+inline J::Colour corLat (double ms) { return ms < 1 ? J::Colour (0xff5ff0b8) : ms < 5 ? J::Colour (0xffffc857) : J::Colour (0xffff6a5c); }
+inline J::String txtMs (double v) { return J::String (v, 1) + " ms"; }
+
+struct LinhaRack : J::Component                      // um plugin na pagina do canal
+{
+    Mesa& m; std::shared_ptr<Insert> i; J::Colour cor; int n; std::function<void()> abrir, ligar, menu; bool aberto = false; float uso = -1;
+    LinhaRack (Mesa& x, std::shared_ptr<Insert> p, J::Colour c, int k) : m (x), i (std::move (p)), cor (c), n (k) { setRepaintsOnMouseActivity (true); }
+    void medir() { if (i && std::abs (i->uso * 100 - uso) > .05f) { uso = i->uso * 100; repaint(); } }
+    void paint (J::Graphics& g) override
+    {
+        auto q = getLocalBounds().toFloat().reduced (0, 2); const bool sobre = isMouseOver();
+        g.setColour (Cor::fraco); g.setFont (J::FontOptions (13.f)); g.drawText (J::String (n + 1), q.removeFromLeft (24), J::Justification::centred);
+        if (! i) { g.setColour (Cor::escuro ? J::Colours::black.withAlpha (.28f) : Cor::medidor); g.fillRoundedRectangle (q, 5); if (sobre) { g.setColour (Cor::fraco); g.drawText ("+  Colocar plugin", q, J::Justification::centred); } return; }
+        auto& d = plug (i)->desc; const bool on = i->ativo && i->ligado && ! i->falhou && plug (i)->inst; auto c = on ? Cor::cartao.interpolatedWith (cor, Cor::escuro ? .28f : .15f) : Cor::campo; if (sobre) c = c.brighter (.07f);
+        g.setGradientFill (J::ColourGradient::vertical (c.brighter (.07f), q.getY(), c.darker (.16f), q.getBottom())); g.fillRoundedRectangle (q, 5); if (aberto) { g.setColour (Cor::destaque); g.drawRoundedRectangle (q.reduced (1), 5, 1.6f); }
+        auto led = q.removeFromLeft (34).withSizeKeepingCentre (13, 13); const auto l = i->falhou || ! plug (i)->inst ? J::Colour (0xffff5a4d) : J::Colour (0xff5ff0b8); if (on || i->falhou) { g.setColour (l.withAlpha (.25f)); g.fillEllipse (led.expanded (3)); g.setColour (l); g.fillEllipse (led); } else { g.setColour (Cor::fosco); g.drawEllipse (led, 1.8f); }
+        if (Fotos::ligado) { auto f = q.removeFromLeft (92).reduced (2, 6); auto im = Fotos::pegar (d); g.setOpacity (on ? 1.f : .4f); if (im.isValid()) g.drawImage (im, f, J::RectanglePlacement::centred); else BuscaPlugins::semFoto (g, f.reduced (6, 2), d, 14.f); g.setOpacity (1.f); }
+        q.removeFromLeft (10); g.setColour (Cor::fraco); g.setFont (J::FontOptions (20.f, J::Font::bold)); g.drawText (U ("⋯"), q.removeFromRight (40), J::Justification::centred);
+        auto cp = q.removeFromRight (118).reduced (4, 0), la = q.removeFromRight (150).reduced (4, 0); const auto ct = cp.getCentreY(); const int s = plug (i)->latencia(); const double v = i->ativo ? m.ms (s) : 0;
+        g.setColour (on ? Cor::texto : Cor::fraco); g.setFont (J::FontOptions (16.f, J::Font::bold)); g.drawText (d.name, q.withTrimmedBottom (q.getHeight() / 2 - 2), J::Justification::bottomLeft, true); g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.f)); g.drawText (i->falhou ? U ("falhou e foi isolado") : ! plug (i)->inst ? U ("não instalado neste Mac") : ! i->ativo ? U ("inativo: sem CPU e sem latência") : ! i->ligado ? "desligado" : d.manufacturerName, q.withTrimmedTop (q.getHeight() / 2 + 1), J::Justification::topLeft, true);
+        g.setColour (Cor::escuro ? corLat (v) : corLat (v).darker (.6f)); g.setFont (J::FontOptions (17.f, J::Font::bold)); g.drawText (txtMs (v), J::Rectangle<float> (la.getX(), ct - 20, la.getWidth(), 20), J::Justification::centred); g.setColour (i->compensar ? Cor::fraco : J::Colour (0xffffc857)); g.setFont (J::FontOptions (11.f)); g.drawText (s == 0 || ! i->ativo ? U ("sem atraso") : i->compensar ? "compensada" : U ("sem compensação"), J::Rectangle<float> (la.getX(), ct + 2, la.getWidth(), 14), J::Justification::centred);
+        const float u = i->ativo ? std::max (0.f, i->uso.load() * 100) : 0; g.setColour (Cor::texto); g.setFont (J::FontOptions (13.f)); g.drawText ("CPU " + J::String (u, 1) + "%", J::Rectangle<float> (cp.getX(), ct - 19, cp.getWidth(), 16), J::Justification::centred); J::Rectangle<float> b (cp.getX() + 6, ct + 3, cp.getWidth() - 12, 7); g.setColour (J::Colours::black.withAlpha (Cor::escuro ? .55f : .15f)); g.fillRoundedRectangle (b, 3); g.setColour (u > 40 ? Cor::verm : u > 20 ? Cor::ambar : Cor::verde); g.fillRoundedRectangle (b.withWidth (std::max (2.f, b.getWidth() * std::min (1.f, u / 50))), 3);
+    }
+    void mouseUp (const J::MouseEvent& e) override { if (! getLocalBounds().contains (e.getPosition())) return; if (i && (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 500 || e.x > getWidth() - 42)) menu(); else if (i && e.x > 24 && e.x < 58) ligar(); else abrir(); }
+};
+
+struct PainelCanal : J::Component                    // pagina de um canal: faixa + rack
+{
+    Mesa& m; FaixaPtr f; Tela& tela; FaixaUI faixa; J::OwnedArray<LinhaRack> ls; J::TextButton volta { U ("‹ Mesa") }, ant { U ("‹") }, prox { U ("›") }, op { U ("Nome, cor e opções") }; J::Rectangle<int> topo; J::String resumo;
+    PainelCanal (Mesa&, FaixaPtr, Tela&); void montar(); void medir(); void resized() override; void paint (J::Graphics&) override;
+};
+
+struct PainelLatencia : J::Component, J::ListBoxModel, J::Timer      // quem esta atrasando a mesa
+{
+    struct L { FaixaPtr f; std::shared_ptr<Insert> i; int s; bool conta; }; Mesa& m; std::function<void (int)> ir; std::vector<L> v; J::ListBox lista { {}, this };
+    PainelLatencia (Mesa& x, std::function<void (int)> f) : m (x), ir (std::move (f)) { addAndMakeVisible (lista); lista.setRowHeight (34); setSize (620, 480); timerCallback(); startTimer (500); }
+    void timerCallback() override
+    { v.clear(); for (auto& f : m.todas()) for (auto& i : f->inserts) if (i->ativo && plug (i)->latencia() > 0) v.push_back ({ f, i, plug (i)->latencia(), m.motor.noCaminhoMaisLento (f->id) }); std::stable_sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a.s > b.s; }); lista.updateContent(); lista.repaint(); repaint(); }
+    int getNumRows() override { return (int) v.size(); }
+    void listBoxItemClicked (int i, const J::MouseEvent&) override { if (i < (int) v.size()) { const int id = v[(size_t) i].f->id; ir (id); } }
+    void paintListBoxItem (int i, J::Graphics& g, int w, int h, bool) override
+    {
+        if (i >= (int) v.size()) return; auto& x = v[(size_t) i]; g.setColour (i % 2 ? Cor::campo : Cor::cartao); g.fillRect (0, 0, w, h); g.setColour (m.cor (x.f->id)); g.fillRoundedRectangle (6, 7, 6, (float) h - 14, 3); g.setFont (J::FontOptions (14.f));
+        g.setColour (Cor::texto); g.drawText (plug (x.i)->desc.name, 22, 0, 210, h, J::Justification::centredLeft, true); g.setColour (Cor::fraco); g.drawText (U (rotulo (*x.f).c_str()), 238, 0, 110, h, J::Justification::centredLeft, true); g.setColour (Cor::escuro ? corLat (m.ms (x.s)) : Cor::texto); g.drawText (txtMs (m.ms (x.s)), 352, 0, 80, h, J::Justification::centredRight);
+        g.setColour (x.conta ? J::Colour (0xffff6a5c) : Cor::fraco); g.setFont (J::FontOptions (12.f)); g.drawText (x.conta ? "no caminho mais lento" : ! x.i->compensar ? U ("sem compensação") : U ("não soma no total"), 448, 0, w - 454, h, J::Justification::centredLeft);
+    }
+    void paint (J::Graphics& g) override
+    {
+        g.fillAll (Cor::fundo); auto r = getLocalBounds().reduced (12); g.setColour (Cor::texto); g.setFont (J::FontOptions (16.f, J::Font::bold)); const double pl = m.latenciaPlacaMs(), a = m.ms (m.motor.latenciaPlugins()), p = m.ms (m.motor.latenciaMaisLento());
+        g.drawText ("Placa e buffer " + txtMs (pl) + "  +  plugins " + txtMs (a) + "  =  " + txtMs (pl + a), r.removeFromTop (24), J::Justification::centredLeft); g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.5f));
+        if (p > a + .05) { g.setColour (J::Colour (0xffffc857)); g.drawText (U ("Há canal sem compensação chegando ") + txtMs (p - a) + " depois dos outros.", r.removeFromTop (18), J::Justification::centredLeft); g.setColour (Cor::fraco); }
+        g.drawFittedText (U ("A latência vem de dentro de cada plugin: sobrar CPU não diminui. Para baixar, troque o plugin mais lento, use o modo de baixa latência dele ou deixe-o inativo. Clique num plugin para ir ao canal."), getLocalBounds().reduced (12).removeFromBottom (40), J::Justification::centredLeft, 3);
+        if (v.empty()) g.drawText (U ("Nenhum plugin está atrasando o som."), getLocalBounds(), J::Justification::centred);
+    }
+    void resized() override { lista.setBounds (getLocalBounds().reduced (12).withTrimmedTop (50).withTrimmedBottom (48)); }
 };
 
 struct Aba : J::Component                            // botao de pagina com mini medidores
@@ -437,7 +496,7 @@ public:
         bMais.onClick = [this] { m.paginas.push_back ({ U ("Página ") + J::String (m.paginas.size() + 1), {} }); m.sujo = true; abas(); irPara (kFixas + (int) m.paginas.size() - 1); escolherCanais ((int) m.paginas.size() - 1); };
         m.aoMudar = [this] { if (mestre) mestre->textos(); }; setSize (1440, 880); refazer(); startTimerHz (30);
     }
-    ~Tela() override { m.aoMudar = nullptr; varre.reset(); jAuto.deleteAndZero(); jPlaca.deleteAndZero(); jBusca.deleteAndZero(); janelas.clear(); }
+    ~Tela() override { m.aoMudar = nullptr; varre.reset(); jAuto.deleteAndZero(); jPlaca.deleteAndZero(); jBusca.deleteAndZero(); jLat.deleteAndZero(); painel.reset(); janelas.clear(); }
 
     std::vector<FaixaPtr> daPagina (int p) const
     {
@@ -446,26 +505,34 @@ public:
         for (auto& f : m.motor.faixas) if (p < 4 ? f->tipo == Tipo::canal && (f->id - 1) / 16 == p : f->tipo == (p == 4 ? Tipo::fx : p == 5 ? Tipo::bus : Tipo::matriz)) v.push_back (f);
         return v;
     }
-    void irPara (int p) { m.pagina = p; m.sujo = true; refazerDepois(); }
+    void abrirCanal (int id) { canal = id; refazerDepois(); }
+    void fecharCanal() { canal = -1; refazerDepois(); }
+    int canalAberto() const { return canal; }
+    bool aberto (const Insert* i) const { for (auto& j : janelas) if (j->ins.get() == i) return true; return false; }
+    void vizinho (int d) { auto v = daPagina (m.pagina); if (v.empty()) return; int k = -1; for (int i = 0; i < (int) v.size(); ++i) if (v[(size_t) i]->id == canal) k = i; for (int n = 0; n < (int) v.size(); ++n) { k = (k + d + (int) v.size()) % (int) v.size(); if (v[(size_t) k]->tipo != Tipo::dca) { abrirCanal (v[(size_t) k]->id); return; } } }
+    void umPlugin (const Faixa& f, const std::shared_ptr<Insert>& i) { fecharSe ([&] (auto& j) { if (j->ins == i) return false; for (auto& x : f.inserts) if (x == j->ins) { plug (j->ins)->lerEstado(); m.sujo = true; return true; } return false; }); abrirPlugin (i, U (rotulo (f).c_str()) + "  |  " + plug (i)->desc.name, m.cor (f.id)); textos(); }
+    void irPara (int p) { canal = -1; m.pagina = p; m.sujo = true; refazerDepois(); }
     bool paginaMinha() const { return m.pagina >= kFixas && m.pagina - kFixas < (int) m.paginas.size(); }
     void mover (int id, int dir) { if (! paginaMinha()) return; auto& v = m.paginas[(size_t) (m.pagina - kFixas)].ids; auto i = std::find (v.begin(), v.end(), id); if (i == v.end()) return; auto j = i + dir; if (j < v.begin() || j >= v.end()) return; std::iter_swap (i, j); m.sujo = true; refazerDepois(); }
     void refazer()
     {
         if (m.pagina < 0 || m.pagina >= kFixas + (int) m.paginas.size()) m.pagina = 0;
-        cartoes.clear(); pista.removeAllChildren(); for (auto& f : daPagina (m.pagina)) { cartoes.push_back (std::make_unique<FaixaUI> (m, f, *this)); pista.addAndMakeVisible (*cartoes.back()); }
+        painel.reset(); if (canal >= 0 && ! m.existe (canal)) canal = -1; cartoes.clear(); pista.removeAllChildren(); vista.setVisible (canal < 0);
+        if (canal >= 0) { painel = std::make_unique<PainelCanal> (m, m.motor.achar (canal), *this); addAndMakeVisible (*painel); }
+        else for (auto& f : daPagina (m.pagina)) { cartoes.push_back (std::make_unique<FaixaUI> (m, f, *this)); pista.addAndMakeVisible (*cartoes.back()); }
         const char* n[] { "canal", "canal", "canal", "canal", "FX", "grupo", "matriz", "DCA" }; const int vaga = m.pagina < kFixas ? m.livre (m.pagina) : 0;
         mais.txt = m.pagina < kFixas ? J::String ("Adicionar ") + n[m.pagina] : U ("Escolher canais"); mais.setVisible (vaga || m.pagina >= kFixas); pista.addChildComponent (mais); mais.setVisible (vaga || m.pagina >= kFixas);
         mais.f = [this, vaga] { if (vaga) { m.criar (vaga); refazerDepois(); } else if (paginaMinha()) escolherCanais (m.pagina - kFixas); };
         mestre = std::make_unique<FaixaUI> (m, m.motor.master, *this); addAndMakeVisible (*mestre); abas(); resized();
     }
     void refazerDepois() { J::Component::SafePointer<Tela> s (this); J::MessageManager::callAsync ([s] { if (s) s->refazer(); }); }
-    void textos() { for (auto& c : cartoes) c->textos(); if (mestre) mestre->textos(); for (auto* a : botoes) a->repaint(); }
+    void textos() { for (auto& c : cartoes) c->textos(); if (mestre) mestre->textos(); if (painel) painel->montar(); for (auto* a : botoes) a->repaint(); }
     void avisar (const J::String& t, int ms = 0) { aviso.setText ("  " + t, J::dontSendNotification); aviso.setVisible (true); some = ms ? J::Time::getMillisecondCounter() + (J::uint32) ms : 0; resized(); }
     void atualizar() { timerCallback(); }
     void tema (J::Colour c)
     {
         Cor::guardar (c); if (auto* v = dynamic_cast<Visu*> (&J::LookAndFeel::getDefaultLookAndFeel())) v->cores();
-        faseVista = -1; for (auto* w : { (J::DocumentWindow*) jAuto.getComponent(), (J::DocumentWindow*) jPlaca.getComponent(), (J::DocumentWindow*) jBusca.getComponent(), findParentComponentOfClass<J::DocumentWindow>() }) if (w) { w->setBackgroundColour (Cor::fundo); w->sendLookAndFeelChange(); w->repaint(); }
+        faseVista = -1; for (auto* w : { (J::DocumentWindow*) jAuto.getComponent(), (J::DocumentWindow*) jPlaca.getComponent(), (J::DocumentWindow*) jBusca.getComponent(), (J::DocumentWindow*) jLat.getComponent(), findParentComponentOfClass<J::DocumentWindow>() }) if (w) { w->setBackgroundColour (Cor::fundo); w->sendLookAndFeelChange(); w->repaint(); }
         sendLookAndFeelChange(); refazer(); repaint();
     }
 
@@ -487,7 +554,7 @@ public:
             s->textos(); s->abrirPlugin (i, U (rotulo (*f).c_str()) + "  |  " + d.name, s->m.cor (f->id)); if (s->jBusca) s->jBusca->closeButtonPressed();
         }), true);
     }
-    void excluirFaixa (int id) { auto f = m.motor.achar (id); if (! f) return; for (auto& i : f->inserts) fecharJanela (i.get()); if (jBusca) jBusca.deleteAndZero(); cartoes.clear(); botoes.clear(); m.excluir (id); refazer(); }
+    void excluirFaixa (int id) { auto f = m.motor.achar (id); if (! f) return; for (auto& i : f->inserts) fecharJanela (i.get()); if (jBusca) jBusca.deleteAndZero(); painel.reset(); cartoes.clear(); botoes.clear(); m.excluir (id); refazer(); }
     void tirarDaPagina (int id) { if (! paginaMinha()) return; auto& v = m.paginas[(size_t) (m.pagina - kFixas)].ids; v.erase (std::remove (v.begin(), v.end(), id), v.end()); m.sujo = true; refazerDepois(); }
     void fecharJanela (const Insert* i) { fecharSe ([i] (auto& x) { return x->ins.get() == i; }); }
     void paint (J::Graphics& g) override
@@ -507,7 +574,8 @@ public:
             g.setColour (J::Colours::white.withAlpha (.8f)); g.fillRect (b.getX() + b.getWidth() * J::jlimit (0.f, 1.f, cpuPico / 100.f) - 1, b.getY(), 1.6f, b.getHeight());      // maior uso recente
         }
     }
-    void mouseUp (const J::MouseEvent& e) override { if (e.eventComponent == &aviso) { aviso.setVisible (false); resized(); } }
+    void mouseUp (const J::MouseEvent& e) override { if (e.eventComponent == &aviso) { aviso.setVisible (false); resized(); } else if (visor[3].contains (e.getPosition())) verLatencia(); }
+    void verLatencia() { if (jLat) { jLat->toFront (true); return; } J::Component::SafePointer<Tela> s (this); jLat = new JanelaSolta (U ("De onde vem a latência"), new PainelLatencia (m, [s] (int id) { if (s) s->abrirCanal (id); }), true); }
     void resized() override
     {
         auto r = getLocalBounds(); auto t = r.removeFromTop (56).reduced (8, 12); t.removeFromLeft (128); { auto v = t.withY (6).withHeight (44); const int l[] { 0, 62, 54, 92, 128, 52 }; for (int i = 5; i > 0; --i) { visor[i] = v.removeFromRight (l[i]); v.removeFromRight (4); } visor[0] = v.removeFromRight (std::min (200, std::max (0, v.getWidth() - 650))); t.setRight (v.getRight()); }
@@ -516,13 +584,13 @@ public:
         auto b = r.removeFromBottom (48); bMais.setBounds (b.removeFromRight (40).reduced (1, 1)); b.removeFromRight (4); const int q = std::max (1, botoes.size()); const float w = (float) (b.getWidth() - 14) / (float) q;
         for (int i = 0; i < botoes.size(); ++i) { const int x = b.getX() + (int) ((float) i * w) + (botoes[i]->minha ? 14 : 0); botoes[i]->setBounds (x, b.getY(), (int) w - 3, b.getHeight()); }
         r.removeFromBottom (8); const int larg = std::max (74, (r.getWidth() - 8) / 17 - 5);
-        if (mestre) mestre->setBounds (r.removeFromRight (larg + 6)); r.removeFromRight (8); vista.setBounds (r);
+        if (mestre) mestre->setBounds (r.removeFromRight (larg + 6)); r.removeFromRight (8); vista.setBounds (r); if (painel) painel->setBounds (r);
         const int n = (int) cartoes.size() + (mais.isVisible() ? 1 : 0), tot = n * (larg + 5), h = r.getHeight() - (tot - 5 > r.getWidth() ? 14 : 0); int x = 0; for (auto& c : cartoes) { c->setBounds (x, 0, larg, h); x += larg + 5; } if (mais.isVisible()) mais.setBounds (x, 0, larg, h);
         pista.setSize (std::max (tot - 5, 1), h);
     }
     void mostrarCpu (float a, float b) { cpuVis = a; cpuPico = b; const char* n[] { "WING-USB", "48 kHz", "64", "6.4 ms", "", "0" }; for (int i = 0; i < 6; ++i) { txtVisor[i] = i == 4 ? J::String (a, 0) + "%" : J::String (n[i]); corVisor[i] = J::Colour (0xff5ff0b8); } }      // so para os testes
 private:
-    void limparCartoes() { cartoes.clear(); mestre.reset(); botoes.clear(); }
+    void limparCartoes() { painel.reset(); canal = -1; cartoes.clear(); mestre.reset(); botoes.clear(); }
     template <class F> void fecharSe (F q) { janelas.erase (std::remove_if (janelas.begin(), janelas.end(), q), janelas.end()); }
     void nova() { janelas.clear(); if (! m.salvar (true)) { avisar (U ("Não consegui salvar a sessão atual, então não criei outra.")); return; } limparCartoes(); m.consoleNovo(); m.salvar (true); refazer(); }
     void abas()
@@ -610,7 +678,7 @@ private:
     }
     void timerCallback() override
     {
-        m.lerNiveis(); for (auto& c : cartoes) c->medir(); if (mestre) mestre->medir();
+        m.lerNiveis(); for (auto& c : cartoes) c->medir(); if (mestre) mestre->medir(); if (painel) painel->medir();
         if (conta % 3 == 0) for (auto* a : botoes) a->repaint();
         if (some && J::Time::getMillisecondCounter() > some) { some = 0; aviso.setVisible (false); resized(); }
         if (++conta % 10) return;
@@ -620,13 +688,13 @@ private:
         auto p = m.placaAtual(); auto* d = m.placa.getCurrentAudioDevice();
         const bool ok = p.isNotEmpty() && m.placaCerta(); const double cpu = m.placa.getCpuUsage() * 100; const int fa = m.falhasDeAudio();
         cpuPico = std::max ((float) cpu, cpuPico - .4f); const float antes = cpuVis; cpuVis += ((float) cpu - cpuVis) * .5f; if (! ok) cpuVis = cpuPico = 0;
-        const auto tr = U ("—"); const J::String n[6] { ok ? p : U ("SEM ÁUDIO"), ok ? J::String (d->getCurrentSampleRate() / 1000, std::fmod (d->getCurrentSampleRate(), 1000.0) > 0 ? 1 : 0) + " kHz" : tr, ok ? J::String (d->getCurrentBufferSizeSamples()) : tr, ok ? J::String (m.latenciaMs(), 1) + " ms" : tr, ok ? J::String (cpuVis, 0) + "%" : tr, ok ? J::String (fa) : tr };
+        const auto tr = U ("—"); const J::String n[6] { ok ? p : U ("SEM ÁUDIO"), ok ? J::String (d->getCurrentSampleRate() / 1000, std::fmod (d->getCurrentSampleRate(), 1000.0) > 0 ? 1 : 0) + " kHz" : tr, ok ? J::String (d->getCurrentBufferSizeSamples()) : tr, ok ? J::String (m.latenciaMs(), 1) + (m.motor.latenciaMaisLento() > m.motor.latenciaPlugins() ? " (+" + J::String (m.ms (m.motor.latenciaMaisLento() - m.motor.latenciaPlugins()), 1) + ")" : J::String()) + " ms" : tr, ok ? J::String (cpuVis, 0) + "%" : tr, ok ? J::String (fa) : tr };
         const J::Colour bom (0xff5ff0b8), at (0xffffc857), mau (0xffff6a5c), c[6] { ok ? bom : mau, bom, bom, bom, cpuVis > 80 ? mau : cpuVis > 60 ? at : bom, fa ? at : bom };
         for (int i = 0; i < 6; ++i) if (n[i] != txtVisor[i] || c[i] != corVisor[i] || (i == 4 && std::abs (antes - cpuVis) > .2f)) { txtVisor[i] = n[i]; corVisor[i] = c[i]; repaint (visor[i]); }
     }
     Mesa& m; J::TextButton bPlug { "Buscar plugins" }, bPlaca { "Placa de som" }, bSalvar { "Salvar" }, bAbrir { U ("Sessão") }, bAuto { "AutoTrim" }, bTema { "Tema" }, bAtual { "Atualizar" }, bMais { "+" }; Atualizador atual; int faseVista = 0;
-    J::Component::SafePointer<JanelaSolta> jAuto, jPlaca, jBusca; BotaoMais mais; std::set<const Insert*> avisados; J::OwnedArray<Aba> botoes;
-    J::Label aviso; J::Rectangle<int> visor[6]; J::String txtVisor[6]; J::Colour corVisor[6]; float cpuVis = 0, cpuPico = 0; J::Viewport vista; J::Component pista; std::vector<std::unique_ptr<FaixaUI>> cartoes; std::unique_ptr<FaixaUI> mestre;
+    J::Component::SafePointer<JanelaSolta> jAuto, jPlaca, jBusca, jLat; BotaoMais mais; std::set<const Insert*> avisados; J::OwnedArray<Aba> botoes;
+    J::Label aviso; J::Rectangle<int> visor[6]; J::String txtVisor[6]; J::Colour corVisor[6]; float cpuVis = 0, cpuPico = 0; J::Viewport vista; J::Component pista; std::vector<std::unique_ptr<FaixaUI>> cartoes; std::unique_ptr<FaixaUI> mestre; std::unique_ptr<PainelCanal> painel; int canal = -1;
     std::vector<std::unique_ptr<JanelaPlugin>> janelas; std::unique_ptr<Varredura> varre; std::unique_ptr<J::FileChooser> sel; J::uint32 some = 0; int conta = 0;
 };
 
@@ -669,7 +737,7 @@ inline void FaixaUI::textos()
     for (int i = 0; i < kInserts; ++i)
     {
         auto& b2 = ins[i]; b2.cor = cor(); if (i >= (int) f->inserts.size()) { b2.estado = 0; b2.repaint(); continue; }
-        auto& p = f->inserts[(size_t) i]; b2.nome = plug (p)->desc.name; b2.estado = p->falhou || ! plug (p)->inst ? 3 : p->ligado ? 1 : 2; b2.repaint();
+        auto& p = f->inserts[(size_t) i]; b2.nome = plug (p)->desc.name; b2.estado = p->falhou || ! plug (p)->inst ? 3 : ! p->ativo ? 2 : p->ligado ? 1 : 2; b2.repaint();
     }
     repaint();
 }
@@ -727,7 +795,7 @@ inline void FaixaUI::menuAlvo()
     p.addItem (U ("Deixar fora do AutoTrim"), true, ! f->usarAuto, [s] { if (s) { s->f->usarAuto = ! s->f->usarAuto; s->m.autotrim.calcular (*s->f); s->m.sujo = true; s->textos(); } });
     p.showMenuAsync (J::PopupMenu::Options().withTargetComponent (alvo));
 }
-inline void FaixaUI::mouseUp (const J::MouseEvent& e) { if (cab.contains (e.getPosition())) menuNome(); }
+inline void FaixaUI::mouseUp (const J::MouseEvent& e) { if (! cab.contains (e.getPosition())) return; if (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 500 || f->tipo == Tipo::dca || tela.canalAberto() == f->id) menuNome(); else tela.abrirCanal (f->id); }
 inline void FaixaUI::menuNome()
 {
     J::Component::SafePointer<FaixaUI> s (this); J::PopupMenu p, cs;
@@ -775,7 +843,45 @@ inline void FaixaUI::menuSaida()
 inline void FaixaUI::menuPlugins() { tela.buscarPlugin (f); }
 inline void FaixaUI::menuInsert (int n)
 {
-    J::Component::SafePointer<FaixaUI> s (this); auto i = f->inserts[(size_t) n]; J::PopupMenu p; p.addItem (i->ligado ? "Desligar" : "Ligar", [s, n] { if (s) s->ins[n].ligar(); });
+    J::Component::SafePointer<FaixaUI> s (this); auto i = f->inserts[(size_t) n]; J::PopupMenu p, lt; const int amostras = plug (i)->latencia(); auto muda = [s, i] (bool Insert::* c) { return [s, i, c] { if (s) { i.get()->*c = ! (i.get()->*c); s->m.motor.publicar(); s->m.sujo = true; s->tela.textos(); } }; };
+    p.addSectionHeader (plug (i)->desc.name + "   " + txtMs (m.ms (amostras)) + "   CPU " + J::String (i->uso * 100, 1) + "%"); p.addItem (i->ligado ? U ("Desligar (mantém o tempo)") : J::String ("Ligar"), [s, n] { if (s) s->ins[n].ligar(); });
+    p.addItem (i->ativo ? U ("Deixar inativo (libera CPU e latência)") : J::String ("Ativar de novo"), muda (&Insert::ativo));
+    if (e (Tipo::master) || e (Tipo::matriz)) lt.addItem (U ("Aqui não se aplica: todo o som passa por este plugin"), false, false, nullptr);
+    else { lt.addItem (U ("Ligada: os outros canais esperam e tudo chega junto"), amostras > 0, i->compensar, [f2 = muda (&Insert::compensar), i] { if (! i->compensar) f2(); }); lt.addItem (U ("Desligada: os outros não esperam; este canal chega ") + txtMs (m.ms (amostras)) + " depois", amostras > 0, ! i->compensar, [f2 = muda (&Insert::compensar), i] { if (i->compensar) f2(); }); }
+    p.addSubMenu (U ("Compensação de latência"), lt); p.addSeparator();
     for (int d : { -1, 1 }) if (n + d >= 0 && n + d < (int) f->inserts.size()) p.addItem (d < 0 ? "Mover para cima" : "Mover para baixo", [s, n, d] { if (s) { std::swap (s->f->inserts[(size_t) n], s->f->inserts[(size_t) (n + d)]); s->m.motor.publicar(); s->m.sujo = true; s->textos(); } });
     p.addItem ("Tirar plugin", [s, i] { if (s) { s->tela.fecharJanela (i.get()); s->m.motor.tirarInsert (*s->f, i); s->m.sujo = true; s->textos(); } }); p.showMenuAsync (J::PopupMenu::Options());
+}
+
+inline PainelCanal::PainelCanal (Mesa& me, FaixaPtr x, Tela& t) : m (me), f (std::move (x)), tela (t), faixa (me, f, t)
+{
+    for (J::Component* c : { (J::Component*) &faixa, (J::Component*) &volta, (J::Component*) &ant, (J::Component*) &prox, (J::Component*) &op }) addAndMakeVisible (c);
+    volta.onClick = [this] { tela.fecharCanal(); }; ant.onClick = [this] { tela.vizinho (-1); }; prox.onClick = [this] { tela.vizinho (1); }; op.onClick = [this] { faixa.menuNome(); }; montar();
+}
+inline void PainelCanal::montar()
+{
+    faixa.textos(); ls.clear(); for (int k = 0; k < kInserts; ++k)
+    {
+        auto i = k < (int) f->inserts.size() ? f->inserts[(size_t) k] : nullptr; auto* l = ls.add (new LinhaRack (m, i, faixa.cor(), k)); addAndMakeVisible (l); l->aberto = i && tela.aberto (i.get());
+        J::Component::SafePointer<PainelCanal> s (this); auto depois = [s] (std::function<void (PainelCanal&)> fn) { J::MessageManager::callAsync ([s, fn] { if (s) fn (*s); }); };      // as linhas sao refeitas: age depois do clique
+        l->abrir = [depois, i] { depois ([i] (PainelCanal& p) { if (i) p.tela.umPlugin (*p.f, i); else p.tela.buscarPlugin (p.f); }); };
+        l->ligar = [depois, k] { depois ([k] (PainelCanal& p) { p.faixa.ins[k].ligar(); p.montar(); }); }; l->menu = [depois, k] { depois ([k] (PainelCanal& p) { p.faixa.menuInsert (k); }); };
+    }
+    resized(); repaint();
+}
+inline void PainelCanal::medir()
+{
+    faixa.medir(); double u = 0; int s = 0; for (auto* l : ls) { l->medir(); if (l->i && l->i->ativo) { u += l->i->uso; s += plug (l->i)->latencia(); } }
+    auto r = U ("Plugins deste canal: ") + txtMs (m.ms (s)) + "   |   CPU " + J::String (u * 100, 1) + "%   |   " + (f->tipo == Tipo::master ? "Mesa toda, sem a placa: " : U ("Da entrada até sair do canal: ")) + txtMs (m.ms (m.motor.latenciaDe (f->id)));
+    if (r != resumo) { resumo = r; repaint (topo); }
+}
+inline void PainelCanal::resized()
+{
+    auto r = getLocalBounds(); faixa.setBounds (r.removeFromLeft (104)); r.removeFromLeft (12); topo = r.removeFromTop (72); auto t = topo.withHeight (36).reduced (0, 3); volta.setBounds (t.removeFromLeft (90)); t.removeFromLeft (8); ant.setBounds (t.removeFromLeft (36)); t.removeFromLeft (4); prox.setBounds (t.removeFromLeft (36)); op.setBounds (t.removeFromRight (170));
+    const int h = std::min (84, r.getHeight() / kInserts); for (auto* l : ls) l->setBounds (r.removeFromTop (h));
+}
+inline void PainelCanal::paint (J::Graphics& g)
+{
+    auto t = topo; g.setColour (Cor::texto); g.setFont (J::FontOptions (22.f, J::Font::bold)); g.drawText (U (rotulo (*f).c_str()), t.withHeight (36).withTrimmedLeft (188).withTrimmedRight (180), J::Justification::centredLeft, true);
+    g.setColour (Cor::fraco); g.setFont (J::FontOptions (13.5f)); g.drawText (resumo, t.withTrimmedTop (38), J::Justification::centredLeft, true);
 }

@@ -220,7 +220,7 @@ public:
             for (auto& v : f->envios) { auto* p = e->createNewChildElement ("ENVIO"); p->setAttribute ("para", v->destino); p->setAttribute ("nivel", v->nivel.load()); p->setAttribute ("pre", v->pre.load()); }
             for (auto& i : f->inserts)
             {
-                auto* p = e->createNewChildElement ("INSERT"); p->setAttribute ("ligado", i->ligado.load());
+                auto* p = e->createNewChildElement ("INSERT"); p->setAttribute ("ligado", i->ligado.load()); p->setAttribute ("ativo", i->ativo); p->setAttribute ("comp", i->compensar);
                 p->setAttribute ("estado", plug (i)->estado.toBase64Encoding()); p->addChildElement (plug (i)->desc.createXml().release());
             }
         }
@@ -251,7 +251,7 @@ public:
             {
                 J::PluginDescription d; if (auto* c = p->getFirstChildElement()) d.loadFromXml (*c);
                 J::MemoryBlock m; m.fromBase64Encoding (p->getStringAttribute ("estado")); J::String erro;
-                if (auto i = inserir (*f, d, &m, erro)) { i->ligado = p->getBoolAttribute ("ligado", true); if (! plug (i)->inst) faltam.add (d.name); }
+                if (auto i = inserir (*f, d, &m, erro)) { i->ligado = p->getBoolAttribute ("ligado", true); i->ativo = p->getBoolAttribute ("ativo", true); i->compensar = p->getBoolAttribute ("comp", true); if (! plug (i)->inst) faltam.add (d.name); }
             }
         }
         for (auto* e : es)
@@ -280,6 +280,8 @@ public:
         auto* d = placa.getCurrentAudioDevice(); if (! d) return 0;
         return 1000.0 * (d->getInputLatencyInSamples() + d->getOutputLatencyInSamples() + motor.latenciaPlugins()) / d->getCurrentSampleRate();
     }
+    double ms (int amostras) const { return 1000.0 * amostras / motor.taxa(); }
+    double latenciaPlacaMs() const { auto* d = placa.getCurrentAudioDevice(); return d ? 1000.0 * (d->getInputLatencyInSamples() + d->getOutputLatencyInSamples()) / d->getCurrentSampleRate() : 0; }
     int falhasDeAudio() const { return std::max (0, placa.getXRunCount()); }
 
     // -------- audio --------
