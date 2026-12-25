@@ -26,7 +26,7 @@ struct ListaMarcar : J::Component, J::ListBoxModel, J::TextEditor::Listener    /
     void resized() override { auto r = getLocalBounds().reduced (10); campo.setBounds (r.removeFromTop (34)); r.removeFromTop (8); auto b = r.removeFromBottom (32); r.removeFromBottom (8); marca.setBounds (b.removeFromLeft (b.getWidth() / 2 - 3)); b.removeFromLeft (6); limpa.setBounds (b); lista.setBounds (r); }
 };
 
-struct EditorAtalho : J::Component
+struct EditorAtalho : J::Component, J::Timer
 {
     Mesa& m; int k; std::function<void()> mudou; std::function<void (std::function<void (Tecla)>)> pedirTecla; J::TextEditor nome; J::ComboBox tipo, valor; J::TextButton alvo, tecla, semTecla { "Tirar tecla" }, limpar { "Limpar atalho" }, corB { "Cor..." }; J::Component::SafePointer<JanelaSolta> jl; bool esperando = false;
     Atalho& a() { return m.atalhos[(size_t) k]; }
@@ -34,31 +34,38 @@ struct EditorAtalho : J::Component
     {
         for (J::Component* c : { (J::Component*) &nome, (J::Component*) &tipo, (J::Component*) &valor, (J::Component*) &alvo, (J::Component*) &tecla, (J::Component*) &semTecla, (J::Component*) &limpar, (J::Component*) &corB }) addAndMakeVisible (c);
         nome.setFont (J::FontOptions (16.f)); nome.setIndents (8, 7); nome.setText (a().nome, false); nome.setTextToShowWhenEmpty (U ("Ex.: Afinador, Reverb voz"), Cor::fraco); nome.onTextChange = [this] { a().nome = nome.getText().trim(); foi(); };
-        const char* ts[] { "Nada", "Ligar e desligar plugins", "Mutar canais, grupos ou efeitos", "Carregar uma cena", "Próxima cena", "Cena anterior", "Marcar o tempo (TAP)", "Abrir uma página" }; for (int i = 0; i < 8; ++i) tipo.addItem (U (ts[i]), i + 1);
-        tipo.setSelectedId (a().tipo + 1, J::dontSendNotification); tipo.onChange = [this] { a().tipo = tipo.getSelectedId() - 1; a().alvos.clear(); a().valor = 0; foi(); textos(); }; valor.onChange = [this] { a().valor = valor.getSelectedId() - 1; foi(); }; alvo.onClick = [this] { escolher(); };
+        const char* ts[] { "Nada", "Ligar e desligar plugins", "Mutar canais, grupos ou efeitos", "Carregar uma cena", "Próxima cena", "Cena anterior", "Marcar o tempo (TAP)", "Abrir uma página", "Mudar o tom do afinador" }; for (int i = 0; i < 9; ++i) tipo.addItem (U (ts[i]), i + 1);
+        tipo.setSelectedId (a().tipo + 1, J::dontSendNotification); tipo.onChange = [this] { a().tipo = tipo.getSelectedId() - 1; a().alvos.clear(); a().valor = 0; foi(); textos(); }; valor.onChange = [this] { const int v = valor.getSelectedId(); if (a().tipo == Atalho::tom && v == 102) { m.gravarTom (a()); foi(); textos(); return; } a().valor = v - 1; foi(); repaint(); }; alvo.onClick = [this] { escolher(); };
         tecla.onClick = [this] { esperando = true; textos(); J::Component::SafePointer<EditorAtalho> s (this); pedirTecla ([s] (Tecla t2) { if (! s) return; s->esperando = false; if (t2.vale()) { for (auto& o : s->m.atalhos) if (o.tecla == t2) o.tecla = {}; s->a().tecla = t2; s->foi(); } s->textos(); }); };
         semTecla.onClick = [this] { a().tecla = {}; foi(); textos(); }; limpar.onClick = [this] { a() = {}; nome.setText ({}, false); tipo.setSelectedId (1, J::dontSendNotification); foi(); textos(); };
         corB.onClick = [this] { J::PopupMenu p; J::Component::SafePointer<EditorAtalho> s (this); for (auto& c : paleta()) { J::PopupMenu::Item i (c.nome); i.colour = J::Colour (c.cor); i.action = [s, v = c.cor] { if (s) { s->a().cor = J::Colour (v); s->a().temCor = true; s->foi(); s->textos(); } }; p.addItem (i); } p.addItem ("Sem cor", [s] { if (s) { s->a().temCor = false; s->foi(); s->textos(); } }); p.showMenuAsync (J::PopupMenu::Options().withTargetComponent (corB)); };
-        setSize (460, 330); textos();
+        setSize (460, 330); textos(); startTimer (400);
     }
     ~EditorAtalho() override { if (esperando) pedirTecla (nullptr); jl.deleteAndZero(); }
+    void timerCallback() override { if (a().tipo == Atalho::tom) repaint(); }
     void foi() { m.sujo = true; mudou(); }
     void textos()
     {
-        const int t = a().tipo; alvo.setVisible (t == Atalho::plugins || t == Atalho::mutar); valor.setVisible (t == Atalho::cena || t == Atalho::pagina); const int n = t == Atalho::plugins ? (int) m.insertsDe (a()).size() : (int) a().alvos.size();
-        alvo.setButtonText (t == Atalho::plugins ? (n ? J::String (n) + (n == 1 ? " plugin" : " plugins") + "  -  mudar" : J::String ("Escolher plugins...")) : (n ? J::String (n) + (n == 1 ? " faixa" : " faixas") + "  -  mudar" : J::String ("Escolher faixas...")));
+        const int t = a().tipo; const bool tm = t == Atalho::tom; alvo.setVisible (t == Atalho::plugins || t == Atalho::mutar || tm); valor.setVisible (t == Atalho::cena || t == Atalho::pagina || tm); resized(); const int n = t == Atalho::plugins ? (int) m.insertsDe (a()).size() : (int) a().alvos.size();
+        alvo.setButtonText (t == Atalho::plugins ? (n ? J::String (n) + (n == 1 ? " plugin" : " plugins") + "  -  mudar" : J::String ("Escolher plugins...")) : (n ? J::String (n) + (n == 1 ? " faixa" : " faixas") + "  -  mudar" : J::String ("Escolher faixas..."))); if (tm) alvo.setButtonText (a().alvos.empty() ? J::String ("Todos os afinadores") : J::String ((int) m.afinadores (a()).size()) + " afinador(es)");
         valor.clear (J::dontSendNotification); if (t == Atalho::cena) for (int i = 0; i < (int) m.cenas.size(); ++i) valor.addItem (J::String (i + 1) + "  " + m.cenas[(size_t) i].nome, i + 1); if (t == Atalho::pagina) { const char* p[] { "1-16", "17-32", "33-48", "49-64", "FX", "Grupos", "Matrizes", "DCA" }; for (int i = 0; i < 8; ++i) valor.addItem (p[i], i + 1); for (int i = 0; i < (int) m.paginas.size(); ++i) valor.addItem (m.paginas[(size_t) i].nome, i + 9); }
+        if (tm)
+        {
+            if (a().valor == 100) valor.addItem ("Gravado: " + a().txt, 101); valor.addItem (tom::nome (0, false), 1); for (int g = 0; g < 2; ++g) { valor.addSectionHeading (g ? "Menor" : "Maior"); for (int i = 1; i <= 12; ++i) valor.addItem (tom::nome (g * 12 + i, false), g * 12 + i + 1); }
+            valor.addSeparator(); valor.addItem (U ("Gravar como está no afinador agora"), 102); valor.setItemEnabled (102, ! m.afinadores (a()).empty());
+        }
         valor.setTextWhenNothingSelected (t == Atalho::cena && m.cenas.empty() ? U ("Grave uma cena primeiro") : J::String ("Escolher...")); if (valor.getNumItems()) valor.setSelectedId (a().valor + 1, J::dontSendNotification);
         tecla.setButtonText (esperando ? U ("Aperte a tecla… (Esc cancela)") : a().tecla.vale() ? "Tecla:  " + a().tecla.nome : J::String ("Escolher tecla...")); tecla.setColour (J::TextButton::buttonColourId, esperando ? Cor::destaque : Cor::campo); semTecla.setEnabled (a().tecla.vale()); corB.setColour (J::TextButton::buttonColourId, a().temCor ? a().cor : Cor::campo); repaint();
     }
     void escolher()
     {
-        std::vector<ListaMarcar::Item> v; auto tem = [&] (int id) { return std::find (a().alvos.begin(), a().alvos.end(), id) != a().alvos.end(); }; const bool pl = a().tipo == Atalho::plugins;
-        for (auto& f : m.todas()) { if (f->oculta) continue; const auto n = U (rotulo (*f).c_str()); if (! pl) v.push_back ({ n, m.cor (f->id), f->id, tem (f->id) }); else for (auto& i : f->inserts) v.push_back ({ plug (i)->desc.name + "   (" + n + ")", m.cor (f->id), i->uid, tem (i->uid) }); }
-        J::Component::SafePointer<EditorAtalho> s (this); jl.deleteAndZero(); jl = new JanelaSolta (pl ? U ("Plugins deste atalho") : U ("Faixas deste atalho"), new ListaMarcar (std::move (v), pl ? U ("Nenhum canal tem plugin ainda.") : J::String(), [s] (std::vector<int> x) { if (s) { s->a().alvos = std::move (x); s->foi(); s->textos(); } }), true);
+        std::vector<ListaMarcar::Item> v; auto tem = [&] (int id) { return std::find (a().alvos.begin(), a().alvos.end(), id) != a().alvos.end(); }; const bool tm = a().tipo == Atalho::tom, pl = a().tipo == Atalho::plugins || tm;
+        for (auto& f : m.todas()) { if (f->oculta) continue; const auto n = U (rotulo (*f).c_str()); if (! pl) v.push_back ({ n, m.cor (f->id), f->id, tem (f->id) }); else for (auto& i : f->inserts) if (! tm || plug (i)->afina().afinador()) v.push_back ({ plug (i)->desc.name + "   (" + n + ")", m.cor (f->id), i->uid, tem (i->uid) }); }
+        J::Component::SafePointer<EditorAtalho> s (this); jl.deleteAndZero(); jl = new JanelaSolta (tm ? U ("Afinadores deste atalho (nenhum = todos)") : pl ? U ("Plugins deste atalho") : U ("Faixas deste atalho"), new ListaMarcar (std::move (v), tm ? U ("Nenhum afinador na mesa ainda.") : pl ? U ("Nenhum canal tem plugin ainda.") : J::String(), [s] (std::vector<int> x) { if (s) { s->a().alvos = std::move (x); s->foi(); s->textos(); } }), true);
     }
-    void paint (J::Graphics& g) override { g.fillAll (Cor::fundo); g.setColour (Cor::fraco); g.setFont (J::FontOptions (13.f)); const char* n[] { "Nome", "O que faz", "", "Tecla" }; int y = 16; for (auto* s : n) { g.drawText (U (s), 14, y, 84, 34, J::Justification::centredLeft); y += 46; } if (a().tipo == Atalho::plugins) g.drawFittedText (U ("Se algum estiver ligado, desliga todos. Se todos estiverem desligados, liga todos."), 100, 200, 340, 34, J::Justification::topLeft, 2); }
-    void resized() override { auto l = [&] (int i) { return J::Rectangle<int> (100, 16 + i * 46, getWidth() - 114, 34); }; nome.setBounds (l (0)); tipo.setBounds (l (1)); alvo.setBounds (l (2)); valor.setBounds (l (2)); auto t = l (3); semTecla.setBounds (t.removeFromRight (100)); t.removeFromRight (6); tecla.setBounds (t); if (true) { tecla.setBounds (tecla.getBounds()); } auto b = getLocalBounds().reduced (14).removeFromBottom (34); limpar.setBounds (b.removeFromRight (130)); corB.setBounds (b.removeFromLeft (100)); }
+    void paint (J::Graphics& g) override { g.fillAll (Cor::fundo); g.setColour (Cor::fraco); g.setFont (J::FontOptions (13.f)); const char* n[] { "Nome", "O que faz", "", "Tecla" }; int y = 16; for (auto* s : n) { g.drawText (U (s), 14, y, 84, 34, J::Justification::centredLeft); y += 46; } if (a().tipo == Atalho::plugins) g.drawFittedText (U ("Se algum estiver ligado, desliga todos. Se todos estiverem desligados, liga todos."), 100, 200, 340, 34, J::Justification::topLeft, 2); if (a().tipo == Atalho::tom) g.drawFittedText (situacao(), 100, 198, 346, 66, J::Justification::topLeft, 4); }
+    J::String situacao() { auto v = m.afinadores (a()); if (v.empty()) return U ("Nenhum afinador na mesa ainda. Coloque o plugin no canal e ele aparece aqui."); auto& x = plug (v[0])->afina(); J::String s = J::String ((int) v.size()) + (v.size() == 1 ? " afinador" : " afinadores") + ".  " + plug (v[0])->desc.name + " agora: " + x.texto() + "."; if (a().valor < 100 && ! x.pode (a().valor)) s << U ("\nNão achei este tom na lista do plugin. Ponha o tom nele com a mão e escolha \"Gravar como está no afinador agora\"."); return s; }
+    void resized() override { auto l = [&] (int i) { return J::Rectangle<int> (100, 16 + i * 46, getWidth() - 114, 34); }; nome.setBounds (l (0)); tipo.setBounds (l (1)); alvo.setBounds (l (2)); valor.setBounds (l (2)); if (a().tipo == Atalho::tom) { auto q = l (2); valor.setBounds (q.removeFromLeft (180)); q.removeFromLeft (6); alvo.setBounds (q); } auto t = l (3); semTecla.setBounds (t.removeFromRight (100)); t.removeFromRight (6); tecla.setBounds (t); if (true) { tecla.setBounds (tecla.getBounds()); } auto b = getLocalBounds().reduced (14).removeFromBottom (34); limpar.setBounds (b.removeFromRight (130)); corB.setBounds (b.removeFromLeft (100)); }
 };
 
 struct BarraLado : J::Component, J::SettableTooltipClient       // navegacao e atalhos
@@ -99,7 +106,7 @@ struct BarraLado : J::Component, J::SettableTooltipClient       // navegacao e a
     }
     J::String nome (const Atalho& a, int i) const
     {
-        if (a.tipo == Atalho::tap) return (a.nome.isEmpty() ? J::String ("TAP") : a.nome) + "\n" + J::String (m.relogio.bpm.load(), 1); if (a.nome.isNotEmpty()) return a.nome; if (a.tipo == Atalho::proxima) return U ("Próx. cena"); if (a.tipo == Atalho::anterior) return "Cena ant."; if (a.tipo == Atalho::cena && a.valor < (int) m.cenas.size()) return m.cenas[(size_t) a.valor].nome;
+        if (a.tipo == Atalho::tap) return (a.nome.isEmpty() ? J::String ("TAP") : a.nome) + "\n" + J::String (m.relogio.bpm.load(), 1); if (a.nome.isNotEmpty()) return a.nome; if (a.tipo == Atalho::tom) return a.valor == 100 ? a.txt : tom::nome (a.valor, true); if (a.tipo == Atalho::proxima) return U ("Próx. cena"); if (a.tipo == Atalho::anterior) return "Cena ant."; if (a.tipo == Atalho::cena && a.valor < (int) m.cenas.size()) return m.cenas[(size_t) a.valor].nome;
         return "Atalho " + J::String (i + 1);
     }
     void mouseMove (const J::MouseEvent& e) override { const int s = achar (e.getPosition()); if (s != sobre) { sobre = s; setTooltip (s >= 100 ? U ("Clique usa. Botão direito edita.") : J::String()); repaint(); } }

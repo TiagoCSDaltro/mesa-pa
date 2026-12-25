@@ -76,6 +76,7 @@ struct Insert
     // so a tela; mudou, chame publicar():
     bool ativo = true;                              // falso = fora do caminho: nao gasta CPU nem latencia
     int uid = 0;                                    // identidade fixa, para os atalhos
+    int elo = 0;                                    // plugins com o mesmo numero andam juntos (0 = sozinho)
     bool compensar = true;                          // falso = as outras faixas nao esperam por este plugin
     // so a thread de audio:
     Atraso seco; int atual = -1;

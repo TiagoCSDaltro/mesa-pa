@@ -30,7 +30,9 @@ FALHAS: mostra as do ultimo minuto. Clique para ver o total, a causa provavel e 
 NOMES: dois cliques no nome, digite, Tab vai para o proximo. Botao direito no nome: cor, limpar (plugins ou tudo), SAFE, excluir.
 CENAS: guardam fader, mute, pan, fase, saida, envios, DCA e plugins. Nao mexem em nome, cor, entrada nem trim. Faixa SAFE fica de fora.
   Em arquivo: Salvar todas, ou os tres pontos da cena > Salvar esta cena no computador. Abrir arquivo traz de volta para a lista.
-ATALHOS: 16 botoes. Clique num vazio para montar: ligar/desligar plugins, mutar faixas, cenas, TAP ou pagina. Cada um pode ter uma tecla.
+ATALHOS: 16 botoes. Clique num vazio para montar: ligar/desligar plugins, mutar faixas, cenas, TAP, pagina ou tom do afinador. Cada um pode ter uma tecla.
+TOM DO AFINADOR: o atalho muda nota e escala de todos os afinadores de uma vez (ou so dos escolhidos).
+VINCULAR: botao direito no plugin > Vincular com outros canais. Mexeu em um, mexe em todos. Ligar e desligar continua separado.
 AUTOTRIM: mude o alvo no botao do canal ou no painel (- e +, ou clique no numero para digitar). Medir (30 s) mostra o resultado; o som so muda em Aplicar trims.
 SE CAIR: reabre sozinha. Depois de 3 quedas seguidas abre sem plugins, com os ajustes guardados.
 Os ajustes dos plugins sao salvos ao fechar a janela do plugin ou em Salvar.

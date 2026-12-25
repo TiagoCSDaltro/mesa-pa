@@ -23,3 +23,17 @@ void Teclas::ligar (std::function<bool (const Tecla&, bool)> f)
     }] retain];
 }
 void Teclas::desligar() { if (monitorDeTeclas != nil) { [NSEvent removeMonitor: monitorDeTeclas]; [monitorDeTeclas release]; monitorDeTeclas = nil; } }
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <AudioToolbox/AudioToolbox.h>
+namespace tom
+{
+    float real (juce::AudioPluginInstance& a, juce::AudioProcessorParameter& p)
+    {
+        struct V : juce::ExtensionsVisitor { AudioUnit u = nullptr; void visitAudioUnitClient (const AudioUnitClient& c) override { u = c.getAudioUnitHandle(); } } v; a.getExtensions (v); const float guardado = p.getValue();
+        auto* h = dynamic_cast<juce::HostedAudioProcessorParameter*> (&p); if (! v.u || ! h) return guardado; const auto id = (AudioUnitParameterID) h->getParameterID().getLargeIntValue();
+        AudioUnitParameterInfo i {}; UInt32 n = sizeof (i); if (AudioUnitGetProperty (v.u, kAudioUnitProperty_ParameterInfo, kAudioUnitScope_Global, id, &i, &n) != noErr) return guardado;
+        if ((i.flags & kAudioUnitParameterFlag_CFNameRelease) && i.cfNameString) CFRelease (i.cfNameString);
+        AudioUnitParameterValue x = 0; if (AudioUnitGetParameter (v.u, id, kAudioUnitScope_Global, 0, &x) != noErr || i.maxValue <= i.minValue) return guardado; return (x - i.minValue) / (i.maxValue - i.minValue);
+    }
+}
