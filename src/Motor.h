@@ -125,6 +125,7 @@ struct Faixa
     std::vector<std::shared_ptr<Insert>> inserts;
     std::vector<std::shared_ptr<Envio>> envios;
     std::shared_ptr<Envio> principal = std::make_shared<Envio>();
+    bool oculta = false;                            // DCA excluido da mesa
     float vis[4] {}, seg = 0; unsigned tSeg = 0;    // niveis ja lidos para desenhar
     // tela escreve, audio le:
     std::atomic<float> trim { 1.f }, fader { 1.f }, pan { 0.f };

@@ -2,6 +2,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Motor.h"
+#include <set>
 using namespace motor;
 namespace J = juce;
 
@@ -176,12 +177,30 @@ public:
     // Tudo cru: sem nome, sem cor, sem entrada, canais com o fader fechado.
     void consoleNovo()
     {
-        motor.segurar (true); motor.limpar(); cores.clear(); autotrim = {}; paginas.clear(); pagina = 0; for (auto& d : motor.dca) d->nome.clear(); motor.master->nome.clear();
+        motor.segurar (true); motor.limpar(); cores.clear(); autotrim = {}; paginas.clear(); pagina = 0; for (auto& d : motor.dca) { d->nome.clear(); d->oculta = false; } motor.master->nome.clear();
+        paginas = { { "Show", {} } }; for (auto& d : motor.dca) paginas[0].ids.push_back (d->id);
         for (int i = 1; i <= 64; ++i) motor.adicionar (Tipo::canal, {}, i)->fader = 0.f;
         for (int i = 1; i <= 16; ++i) motor.adicionar (Tipo::bus, {}, 100 + i);
         for (int i = 1; i <= 8; ++i)  motor.adicionar (Tipo::fx, {}, 200 + i);
         for (int i = 1; i <= 6; ++i)  motor.adicionar (Tipo::matriz, {}, 300 + i);
         motor.segurar (false); sujo = true;
+    }
+    // -------- adicionar e excluir faixas --------
+    static std::pair<int, int> limites (int pagina)      // ids que cabem em cada pagina fixa
+    { if (pagina < 4) return { pagina * 16 + 1, pagina * 16 + 16 }; const int q[] { 208, 116, 306, 410 }, a[] { 201, 101, 301, 401 }; return { a[pagina - 4], q[pagina - 4] }; }
+    bool existe (int id) const { auto f = motor.achar (id); return f && ! f->oculta; }
+    int livre (int pagina) const { auto [a, b] = limites (pagina); for (int i = a; i <= b; ++i) if (! existe (i)) return i; return 0; }
+    void criar (int id)
+    {
+        if (existe (id)) return; sujo = true; if (id > 400) { if (auto d = motor.achar (id)) d->oculta = false; return; }
+        const auto t = id > 300 ? Tipo::matriz : id > 200 ? Tipo::fx : id > 100 ? Tipo::bus : Tipo::canal; auto f = motor.adicionar (t, {}, id); if (t == Tipo::canal) f->fader = 0.f;
+        auto peso = [] (const FaixaPtr& x) { return x->id; }; std::stable_sort (motor.faixas.begin(), motor.faixas.end(), [&] (auto& x, auto& y) { return peso (x) < peso (y); });
+    }
+    void excluir (int id)
+    {
+        auto f = motor.achar (id); if (! f || f == motor.master) return;
+        if (f->tipo == Tipo::dca) { const unsigned bit = 1u << (id - 401); for (auto& x : motor.faixas) x->dcas &= ~bit; f->fader = 1.f; f->mudo = false; f->nome.clear(); f->oculta = true; } else motor.remover (id);
+        cores.erase (id); autotrim.med.erase (id); autotrim.desfazer.erase (id); for (auto& p : paginas) p.ids.erase (std::remove (p.ids.begin(), p.ids.end(), id), p.ids.end()); sujo = true;
     }
     void entradasEmSequencia (bool ligar) { motor.segurar (true); for (auto& f : motor.faixas) if (f->tipo == Tipo::canal) motor.definirEntrada (*f, ligar ? f->id - 1 : -1); motor.segurar (false); sujo = true; }
     J::Colour cor (int id) const { auto i = cores.find (id); return i == cores.end() ? Cor::neutro : i->second; }
@@ -195,7 +214,7 @@ public:
         {
             auto* e = x->createNewChildElement ("FAIXA");
             e->setAttribute ("id", f->id); e->setAttribute ("tipo", (int) f->tipo); e->setAttribute ("nome", J::String::fromUTF8 (f->nome.c_str()));
-            e->setAttribute ("saida", f->saida); e->setAttribute ("fis", f->saidaFis.load()); if (cores.count (f->id)) e->setAttribute ("cor", cores.at (f->id).toString()); e->setAttribute ("dcas", (int) f->dcas.load());
+            e->setAttribute ("saida", f->saida); e->setAttribute ("fis", f->saidaFis.load()); if (cores.count (f->id)) e->setAttribute ("cor", cores.at (f->id).toString()); e->setAttribute ("dcas", (int) f->dcas.load()); if (f->oculta) e->setAttribute ("oculta", 1);
             e->setAttribute ("trim", f->trim.load()); e->setAttribute ("fader", f->fader.load()); e->setAttribute ("pan", f->pan.load());
             e->setAttribute ("mudo", f->mudo.load()); e->setAttribute ("fase", f->fase.load()); e->setAttribute ("alvo", f->alvoDb.load()); e->setAttribute ("auto", f->usarAuto.load()); e->setAttribute ("eL", f->entradaL.load()); e->setAttribute ("eR", f->entradaR.load());
             for (auto& v : f->envios) { auto* p = e->createNewChildElement ("ENVIO"); p->setAttribute ("para", v->destino); p->setAttribute ("nivel", v->nivel.load()); p->setAttribute ("pre", v->pre.load()); }
@@ -220,10 +239,11 @@ public:
         J::StringArray faltam; if (! valida (arq)) { faltam.add (J::String::fromUTF8 ("arquivo de sessão inválido")); return faltam; }
         auto x = J::parseXML (arq); consoleNovo(); motor.segurar (true); pagina = x->getIntAttribute ("pagina");
         std::vector<J::XmlElement*> es; for (auto* e : x->getChildWithTagNameIterator ("FAIXA")) es.push_back (e);
+        { std::set<int> tem; for (auto* e : es) tem.insert (e->getIntAttribute ("id")); std::vector<int> fora; for (auto& f : motor.faixas) if (! tem.count (f->id)) fora.push_back (f->id); for (int i : fora) motor.remover (i); }      // canais excluidos continuam excluidos
         for (auto* e : es)
         {
             auto f = motor.achar (e->getIntAttribute ("id")); if (! f) continue;
-            f->nome = e->getStringAttribute ("nome").toStdString(); if (e->hasAttribute ("cor")) cores[f->id] = J::Colour::fromString (e->getStringAttribute ("cor")); f->dcas = (unsigned) e->getIntAttribute ("dcas"); f->saidaFis = e->getIntAttribute ("fis", -1);
+            f->nome = e->getStringAttribute ("nome").toStdString(); if (e->hasAttribute ("cor")) cores[f->id] = J::Colour::fromString (e->getStringAttribute ("cor")); f->dcas = (unsigned) e->getIntAttribute ("dcas"); f->saidaFis = e->getIntAttribute ("fis", -1); f->oculta = e->hasAttribute ("oculta");
             f->trim = (float) e->getDoubleAttribute ("trim", 1); f->fader = (float) e->getDoubleAttribute ("fader", 1); f->pan = (float) e->getDoubleAttribute ("pan");
             f->mudo = e->getBoolAttribute ("mudo"); f->fase = e->getBoolAttribute ("fase"); f->alvoDb = (float) e->getDoubleAttribute ("alvo", -12); f->usarAuto = e->getBoolAttribute ("auto", true); f->entradaL = e->getIntAttribute ("eL", -1); f->entradaR = e->getIntAttribute ("eR", -1);
             if (f->tipo == Tipo::canal || f->tipo == Tipo::bus || f->tipo == Tipo::fx) f->saida = -1;       // solta tudo antes de religar
@@ -239,7 +259,7 @@ public:
             const int id = e->getIntAttribute ("id"); motor.definirSaida (id, e->getIntAttribute ("saida"));
             for (auto* p : e->getChildWithTagNameIterator ("ENVIO")) if (auto v = motor.envio (id, p->getIntAttribute ("para"), true)) { v->nivel = (float) p->getDoubleAttribute ("nivel"); v->pre = p->getBoolAttribute ("pre"); }
         }
-        for (auto* e : x->getChildWithTagNameIterator ("PAGINA")) { Pagina p { e->getStringAttribute ("nome"), {} }; for (auto& t : J::StringArray::fromTokens (e->getStringAttribute ("ids"), false)) if (motor.achar (t.getIntValue())) p.ids.push_back (t.getIntValue()); paginas.push_back (p); }
+        paginas.clear(); for (auto* e : x->getChildWithTagNameIterator ("PAGINA")) { Pagina p { e->getStringAttribute ("nome"), {} }; for (auto& t : J::StringArray::fromTokens (e->getStringAttribute ("ids"), false)) if (motor.achar (t.getIntValue())) p.ids.push_back (t.getIntValue()); paginas.push_back (p); }
         motor.segurar (false); sujo = false; return faltam;
     }
     void lerNiveis()                                        // todos os canais, inclusive os fora da tela
