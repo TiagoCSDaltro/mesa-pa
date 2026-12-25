@@ -96,6 +96,23 @@ struct AutoTrim
     void voltar (Motor& m) { for (auto [id, t] : desfazer) if (auto f = m.achar (id)) f->trim = t; desfazer.clear(); }
 };
 
+// ---------- tema: tudo sai de uma cor de fundo ----------
+namespace Cor
+{
+    inline J::Colour fundo, cartao, linha, texto, fraco, campo, trilho, medidor, fosco, risco, menuSel, capa, aba, neutro; inline bool escuro = false;
+    inline const J::Colour verde { 0xff35a765 }, ambar { 0xffe0a21b }, verm { 0xffd8403a }, destaque { 0xff2f9fe0 }, baseClaro { 0xffe9ecf0 }, baseEscuro { 0xff151a21 };
+    inline void aplicar (J::Colour b)
+    {
+        fundo = b.withAlpha (1.f); escuro = b.getPerceivedBrightness() < .5f; auto br = [&] (float t) { return fundo.interpolatedWith (J::Colours::white, t); }; auto pr = [&] (float t) { return fundo.interpolatedWith (J::Colours::black, t); };
+        const J::Colour azul (0xff3f74d1); texto = J::Colour (escuro ? 0xffe9edf2 : 0xff222b36); menuSel = fundo.interpolatedWith (azul, escuro ? .4f : .15f);
+        if (escuro) { cartao = br (.07f); linha = br (.2f); campo = br (.13f); trilho = br (.27f); medidor = br (.15f); fosco = br (.42f); risco = br (.3f); fraco = br (.62f); capa = J::Colour (0xffdfe4ea); aba = br (.32f); neutro = br (.3f); }
+        else        { cartao = br (.85f); linha = pr (.1f); campo = br (.5f); trilho = pr (.14f); medidor = pr (.06f); fosco = pr (.27f); risco = pr (.17f); fraco = pr (.52f); capa = J::Colours::white; aba = J::Colour (0xff36404d); neutro = pr (.42f); }
+    }
+    inline J::File arquivo() { return pastaDados().getChildFile ("tema.txt"); }
+    inline void carregar() { auto t = arquivo().loadFileAsString().trim(); aplicar (t.isEmpty() ? baseEscuro : J::Colour::fromString (t)); }
+    inline void guardar (J::Colour b) { aplicar (b); arquivo().replaceWithText (fundo.toString()); }
+}
+
 struct CorNome { const char* nome; J::uint32 cor; };
 inline const std::vector<CorNome>& paleta()
 {
@@ -104,22 +121,11 @@ inline const std::vector<CorNome>& paleta()
         { "Marrom", 0xff96694a }, { "Cinza", 0xff6d7785 }, { "Grafite", 0xff36404d } };
     return p;
 }
-inline J::Colour corPeloNome (const J::String& nome, Tipo t)
+inline std::string rotulo (const Faixa& f)            // sem nome dado pelo usuario: mostra so o numero
 {
-    auto s = nome.toLowerCase();
-    auto tem = [&] (std::initializer_list<const char*> l) { for (auto* x : l) if (s.contains (J::String::fromUTF8 (x))) return true; return false; };
-    auto& p = paleta(); auto c = [&] (int i) { return J::Colour (p[(size_t) i].cor); };
-    if (t == Tipo::master) return c (11);
-    if (tem ({ "bumbo", "kick", "caixa", "snare", "esteira", "tom", "surdo", "over", "chimbal", "hat", "bater", "drum", "ride", "prato" })) return c (0);
-    if (tem ({ "baixo", "bass" })) return c (1);
-    if (tem ({ "guit", "gtr" })) return c (6);
-    if (tem ({ "viol", "aco", "nylon" })) return c (9);
-    if (tem ({ "tecl", "key", "piano", "synth", "pad" })) return c (3);
-    if (tem ({ "voz", "vox", "vocal", "back", "ministr", "lead" })) return c (4);
-    if (tem ({ "pastor", "fala", "pulpito", "púlpito", "headset", "prega" })) return c (5);
-    if (tem ({ "vs", "loop", "click", "track", "midia", "mídia" })) return c (8);
-    if (tem ({ "fx", "rev", "delay" })) return c (2);
-    return c (10);
+    if (! f.nome.empty()) return f.nome;
+    const char* p[] { "", "G", "P.A.", "FX", "M", "DCA" }; const int base[] { 0, 100, 0, 200, 300, 400 };
+    return f.tipo == Tipo::master ? std::string ("P.A.") : p[(int) f.tipo] + std::to_string (f.id - base[(int) f.tipo]);
 }
 
 class Mesa : public J::AudioIODeviceCallback, private J::ChangeListener, private J::Timer
@@ -134,11 +140,12 @@ public:
         J::addDefaultFormatsToManager (formatos);
         if (auto x = J::parseXML (pastaDados().getChildFile ("plugins.xml"))) lista.recreateFromXml (*x);
         arquivo = pastaDados().getChildFile ("sessao.xml");
-        if (arquivo.existsAsFile() && ! valida (arquivo)) arquivo.moveFileTo (pastaDados().getNonexistentChildFile ("sessao-versao-antiga", ".xml"));
-        consoleNovo (true);
+        if (auto x = J::parseXML (arquivo)) if (! x->hasAttribute ("cru")) { arquivo.moveFileTo (antiga()); }      // sessao com os nomes de exemplo das primeiras versoes
+        consoleNovo();
     }
     ~Mesa() override { stopTimer(); placa.removeChangeListener (this); placa.removeAudioCallback (this); placa.closeAudioDevice(); }
 
+    static J::File antiga() { return pastaDados().getChildFile ("sessao-de-exemplo.mesapa"); }
     void abrirPlaca()
     {
         if (auto x = J::parseXML (pastaDados().getChildFile ("placa.xml")))
@@ -166,51 +173,29 @@ public:
     struct Pagina { J::String nome; std::vector<int> ids; };
     std::vector<Pagina> paginas; int pagina = 0;                     // paginas montadas pelo tecnico
 
-    void consoleNovo (bool modelo)
+    // Tudo cru: sem nome, sem cor, sem entrada, canais com o fader fechado.
+    void consoleNovo()
     {
-        motor.segurar (true); motor.limpar(); cores.clear(); autotrim = {}; paginas.clear(); pagina = 0;
-        auto cria = [&] (Tipo t, int id, const J::String& n) { auto f = motor.adicionar (t, n.toStdString(), id); cores[id] = corPeloNome (n, t); return f; };
-        for (int i = 1; i <= 64; ++i) cria (Tipo::canal, i, "CH " + J::String (i))->fader = 0.f;      // canal nasce fechado
-        for (int i = 1; i <= 16; ++i) cria (Tipo::bus, 100 + i, "GRP " + J::String (i));
-        for (int i = 1; i <= 8; ++i)  cria (Tipo::fx, 200 + i, "FX " + J::String (i));
-        for (int i = 1; i <= 6; ++i)  cria (Tipo::matriz, 300 + i, "MTX " + J::String (i));
-        cores[0] = corPeloNome ({}, Tipo::master); for (auto& d : motor.dca) cores[d->id] = corPeloNome ({}, Tipo::canal);
-        if (modelo) modeloBanda();
+        motor.segurar (true); motor.limpar(); cores.clear(); autotrim = {}; paginas.clear(); pagina = 0; for (auto& d : motor.dca) d->nome.clear(); motor.master->nome.clear();
+        for (int i = 1; i <= 64; ++i) motor.adicionar (Tipo::canal, {}, i)->fader = 0.f;
+        for (int i = 1; i <= 16; ++i) motor.adicionar (Tipo::bus, {}, 100 + i);
+        for (int i = 1; i <= 8; ++i)  motor.adicionar (Tipo::fx, {}, 200 + i);
+        for (int i = 1; i <= 6; ++i)  motor.adicionar (Tipo::matriz, {}, 300 + i);
         motor.segurar (false); sujo = true;
     }
-    void nomear (int id, const char* n, int cor = -1)
-    { if (auto f = motor.achar (id)) { f->nome = n; cores[id] = cor >= 0 ? J::Colour (paleta()[(size_t) cor].cor) : corPeloNome (J::String::fromUTF8 (n), f->tipo); } }
-    void modeloBanda()
-    {
-        nomear (101, "CAIXA"); nomear (102, "BATERIA"); nomear (103, "BAT PARAL", 0); nomear (104, "BAIXO"); nomear (105, "VIOLÃO", 9); nomear (106, "GUITARRAS"); nomear (107, "TECLAS", 3); nomear (108, "VS"); nomear (109, "VOZES", 4); nomear (110, "VOZ PARAL", 4);
-        nomear (201, "Rev Voz"); nomear (202, "Delay Voz"); nomear (203, "Rev Caixa"); nomear (204, "Rev Tons");
-        for (int g : { 101, 103 }) motor.definirSaida (g, 102);
-        motor.definirSaida (110, 109); motor.achar (103)->fader = 0.f; motor.achar (110)->fader = 0.f;      // paralelas comecam fechadas
-        struct C { int id; const char* n; int g, dca; };
-        for (auto& c : std::vector<C> { { 1, "Bumbo", 102, 0 }, { 2, "Caixa Cima", 101, 0 }, { 3, "Esteira", 101, 0 }, { 4, "Chimbal", 102, 0 }, { 5, "Tom 1", 102, 0 }, { 6, "Tom 2", 102, 0 }, { 7, "Surdo", 102, 0 }, { 8, "Over E", 102, 0 }, { 9, "Over D", 102, 0 },
-            { 17, "Baixo", 104, 1 }, { 18, "Violão", 105, 1 }, { 19, "Guitarra 1", 106, 1 }, { 20, "Guitarra 2", 106, 1 }, { 21, "Teclado", 107, 1 }, { 22, "VS", 108, 1 },
-            { 33, "Ministro", 109, 2 }, { 34, "Vox 1", 109, 2 }, { 35, "Vox 2", 109, 2 }, { 36, "Vox 3", 109, 2 }, { 37, "Pastor", 0, 3 } })
-        {
-            nomear (c.id, c.n); auto f = motor.achar (c.id); motor.definirSaida (c.id, c.g); motor.definirEntrada (*f, c.id - 1); f->dcas = 1u << c.dca;
-            if (c.g == 101 || c.g == 102) motor.envio (c.id, 103, true)->nivel = 1.f;
-            if (c.g == 109) motor.envio (c.id, 110, true)->nivel = 1.f;
-        }
-        motor.achar (8)->pan = -.7f; motor.achar (9)->pan = .7f;
-        nomear (401, "BATERIA", 0); nomear (402, "BANDA", 6); nomear (403, "VOZES", 4); nomear (404, "PASTOR", 5); nomear (405, "EFEITOS", 2);
-        for (int f = 201; f <= 204; ++f) motor.achar (f)->dcas = 1u << 4;
-        paginas = { { "Bateria", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 101, 103, 102, 203, 204 } }, { "Banda", { 17, 18, 19, 20, 21, 22, 104, 105, 106, 107, 108 } }, { "Vozes", { 33, 34, 35, 36, 37, 109, 110, 201, 202 } }, { "Show", { 401, 402, 403, 404, 405, 102, 104, 106, 107, 109, 37, 201, 202 } } };
-    }
+    void entradasEmSequencia (bool ligar) { motor.segurar (true); for (auto& f : motor.faixas) if (f->tipo == Tipo::canal) motor.definirEntrada (*f, ligar ? f->id - 1 : -1); motor.segurar (false); sujo = true; }
+    J::Colour cor (int id) const { auto i = cores.find (id); return i == cores.end() ? Cor::neutro : i->second; }
 
     // -------- sessao --------
     std::vector<FaixaPtr> todas() const { auto v = motor.faixas; v.push_back (motor.master); for (auto& d : motor.dca) v.push_back (d); return v; }
     std::unique_ptr<J::XmlElement> paraXml() const
     {
-        auto x = std::make_unique<J::XmlElement> ("MESA"); x->setAttribute ("versao", 2); x->setAttribute ("pagina", pagina);
+        auto x = std::make_unique<J::XmlElement> ("MESA"); x->setAttribute ("versao", 2); x->setAttribute ("cru", 1); x->setAttribute ("pagina", pagina);
         for (auto& f : todas())
         {
             auto* e = x->createNewChildElement ("FAIXA");
             e->setAttribute ("id", f->id); e->setAttribute ("tipo", (int) f->tipo); e->setAttribute ("nome", J::String::fromUTF8 (f->nome.c_str()));
-            e->setAttribute ("saida", f->saida); e->setAttribute ("fis", f->saidaFis.load()); e->setAttribute ("cor", cores.count (f->id) ? cores.at (f->id).toString() : "ff6d7785"); e->setAttribute ("dcas", (int) f->dcas.load());
+            e->setAttribute ("saida", f->saida); e->setAttribute ("fis", f->saidaFis.load()); if (cores.count (f->id)) e->setAttribute ("cor", cores.at (f->id).toString()); e->setAttribute ("dcas", (int) f->dcas.load());
             e->setAttribute ("trim", f->trim.load()); e->setAttribute ("fader", f->fader.load()); e->setAttribute ("pan", f->pan.load());
             e->setAttribute ("mudo", f->mudo.load()); e->setAttribute ("fase", f->fase.load()); e->setAttribute ("alvo", f->alvoDb.load()); e->setAttribute ("auto", f->usarAuto.load()); e->setAttribute ("eL", f->entradaL.load()); e->setAttribute ("eR", f->entradaR.load());
             for (auto& v : f->envios) { auto* p = e->createNewChildElement ("ENVIO"); p->setAttribute ("para", v->destino); p->setAttribute ("nivel", v->nivel.load()); p->setAttribute ("pre", v->pre.load()); }
@@ -233,12 +218,12 @@ public:
     J::StringArray abrir (const J::File& arq)               // devolve plugins que nao carregaram
     {
         J::StringArray faltam; if (! valida (arq)) { faltam.add (J::String::fromUTF8 ("arquivo de sessão inválido")); return faltam; }
-        auto x = J::parseXML (arq); consoleNovo (false); motor.segurar (true); pagina = x->getIntAttribute ("pagina");
+        auto x = J::parseXML (arq); consoleNovo(); motor.segurar (true); pagina = x->getIntAttribute ("pagina");
         std::vector<J::XmlElement*> es; for (auto* e : x->getChildWithTagNameIterator ("FAIXA")) es.push_back (e);
         for (auto* e : es)
         {
             auto f = motor.achar (e->getIntAttribute ("id")); if (! f) continue;
-            f->nome = e->getStringAttribute ("nome").toStdString(); cores[f->id] = J::Colour::fromString (e->getStringAttribute ("cor")); f->dcas = (unsigned) e->getIntAttribute ("dcas"); f->saidaFis = e->getIntAttribute ("fis", -1);
+            f->nome = e->getStringAttribute ("nome").toStdString(); if (e->hasAttribute ("cor")) cores[f->id] = J::Colour::fromString (e->getStringAttribute ("cor")); f->dcas = (unsigned) e->getIntAttribute ("dcas"); f->saidaFis = e->getIntAttribute ("fis", -1);
             f->trim = (float) e->getDoubleAttribute ("trim", 1); f->fader = (float) e->getDoubleAttribute ("fader", 1); f->pan = (float) e->getDoubleAttribute ("pan");
             f->mudo = e->getBoolAttribute ("mudo"); f->fase = e->getBoolAttribute ("fase"); f->alvoDb = (float) e->getDoubleAttribute ("alvo", -12); f->usarAuto = e->getBoolAttribute ("auto", true); f->entradaL = e->getIntAttribute ("eL", -1); f->entradaR = e->getIntAttribute ("eR", -1);
             if (f->tipo == Tipo::canal || f->tipo == Tipo::bus || f->tipo == Tipo::fx) f->saida = -1;       // solta tudo antes de religar

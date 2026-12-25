@@ -10,7 +10,7 @@ struct App : J::JUCEApplication
     struct Janela : J::DocumentWindow
     {
         Janela (Mesa& m) : DocumentWindow ("Mesa PA " VERSAO_APP, Cor::fundo, allButtons)
-        { setUsingNativeTitleBar (true); setContentOwned (new Tela (m), false); setResizable (true, false); centreWithSize (1400, 840); setVisible (true); }
+        { setUsingNativeTitleBar (true); setContentOwned (new Tela (m), false); setResizable (true, false); auto area = J::Desktop::getInstance().getDisplays().getPrimaryDisplay() ? J::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds.toNearestInt().reduced (6, 20) : J::Rectangle<int> (0, 0, 1440, 880); centreWithSize (std::min (1600, area.getWidth()), std::min (960, area.getHeight())); setVisible (true); }
         void closeButtonPressed() override
         {
             J::NativeMessageBox::showOkCancelBox (J::MessageBoxIconType::WarningIcon, U ("Fechar a Mesa PA?"), U ("O som do P.A. para na hora."), nullptr,
@@ -32,7 +32,7 @@ struct App : J::JUCEApplication
 
         unica = std::make_unique<J::InterProcessLock> ("mesa-pa-principal" + J::String (pastaDados().getFullPathName().hashCode()));
         if (! unica->enter (3000)) { quit(); return; }
-        visual = std::make_unique<Visu>(); J::LookAndFeel::setDefaultLookAndFeel (visual.get());
+        Cor::carregar(); visual = std::make_unique<Visu>(); J::LookAndFeel::setDefaultLookAndFeel (visual.get());
         const int quedas = a.size() >= 2 && a[0] == "--recuperado" ? a[1].getIntValue() : 0;
         mesa = std::make_unique<Mesa>(); mesa->modoSeguro = quedas >= 3;
         J::StringArray faltam; if (mesa->arquivo.existsAsFile()) faltam = mesa->abrir (mesa->arquivo);
@@ -99,6 +99,28 @@ struct App : J::JUCEApplication
     static int testar (Mesa&);
 };
 
+static void nomear (Mesa& m, int id, const char* n, int cor = 0) { if (auto f = m.motor.achar (id)) { f->nome = n; m.cores[id] = J::Colour (paleta()[(size_t) cor].cor); } }
+static void montarExemplo (Mesa& m)      // so para os testes
+    {
+        nomear (m, 101, "CAIXA"); nomear (m, 102, "BATERIA"); nomear (m, 103, "BAT PARAL", 0); nomear (m, 104, "BAIXO"); nomear (m, 105, "VIOLÃO", 9); nomear (m, 106, "GUITARRAS"); nomear (m, 107, "TECLAS", 3); nomear (m, 108, "VS"); nomear (m, 109, "VOZES", 4); nomear (m, 110, "VOZ PARAL", 4);
+        nomear (m, 201, "Rev Voz"); nomear (m, 202, "Delay Voz"); nomear (m, 203, "Rev Caixa"); nomear (m, 204, "Rev Tons");
+        for (int g : { 101, 103 }) m.motor.definirSaida (g, 102);
+        m.motor.definirSaida (110, 109); m.motor.achar (103)->fader = 0.f; m.motor.achar (110)->fader = 0.f;      // paralelas comecam fechadas
+        struct C { int id; const char* n; int g, dca; };
+        for (auto& c : std::vector<C> { { 1, "Bumbo", 102, 0 }, { 2, "Caixa Cima", 101, 0 }, { 3, "Esteira", 101, 0 }, { 4, "Chimbal", 102, 0 }, { 5, "Tom 1", 102, 0 }, { 6, "Tom 2", 102, 0 }, { 7, "Surdo", 102, 0 }, { 8, "Over E", 102, 0 }, { 9, "Over D", 102, 0 },
+            { 17, "Baixo", 104, 1 }, { 18, "Violão", 105, 1 }, { 19, "Guitarra 1", 106, 1 }, { 20, "Guitarra 2", 106, 1 }, { 21, "Teclado", 107, 1 }, { 22, "VS", 108, 1 },
+            { 33, "Ministro", 109, 2 }, { 34, "Vox 1", 109, 2 }, { 35, "Vox 2", 109, 2 }, { 36, "Vox 3", 109, 2 }, { 37, "Pastor", 0, 3 } })
+        {
+            nomear (m, c.id, c.n); auto f = m.motor.achar (c.id); m.motor.definirSaida (c.id, c.g); m.motor.definirEntrada (*f, c.id - 1); f->dcas = 1u << c.dca;
+            if (c.g == 101 || c.g == 102) m.motor.envio (c.id, 103, true)->nivel = 1.f;
+            if (c.g == 109) m.motor.envio (c.id, 110, true)->nivel = 1.f;
+        }
+        m.motor.achar (8)->pan = -.7f; m.motor.achar (9)->pan = .7f;
+        nomear (m, 401, "BATERIA", 0); nomear (m, 402, "BANDA", 6); nomear (m, 403, "VOZES", 4); nomear (m, 404, "PASTOR", 5); nomear (m, 405, "EFEITOS", 2);
+        for (int f = 201; f <= 204; ++f) m.motor.achar (f)->dcas = 1u << 4;
+        m.paginas = { { "Bateria", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 101, 103, 102, 203, 204 } }, { "Banda", { 17, 18, 19, 20, 21, 22, 104, 105, 106, 107, 108 } }, { "Vozes", { 33, 34, 35, 36, 37, 109, 110, 201, 202 } }, { "Show", { 401, 402, 403, 404, 405, 102, 104, 106, 107, 109, 37, 201, 202 } } };
+    }
+
 int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Mesa PA" --teste
 {
     int ruins = 0; auto ok = [&] (bool c, const char* t) { printf ("%s  %s\n", c ? "ok   " : "FALHA", t); if (! c) ruins++; };
@@ -116,7 +138,12 @@ int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Mesa PA" --tes
         setenv ("PLUG_CRASH", "1", 1); ok (varrerUm (v, dir.getFullPathName()).isEmpty(), "plugin que derruba a varredura nao derruba a mesa"); unsetenv ("PLUG_CRASH");
         if (res.size()) m.lista.addType (res[0]);
     }
-    m.consoleNovo (true); m.motor.preparar (48000, 64); auto ac = [&] (int i) { return m.motor.achar (i); };
+    m.consoleNovo(); ok (m.cores.empty() && m.paginas.empty() && m.motor.faixasAtivas() == 1 && rotulo (*m.motor.achar (7)) == "7", "mesa nova vem crua");
+    { Tela t (m); t.setSize (1440, 880); auto foto = [&] (const char* n) { auto img = t.createComponentSnapshot (t.getLocalBounds(), true, 1.f); auto f = pastaDados().getChildFile (n); f.deleteFile(); J::FileOutputStream o (f); J::PNGImageFormat().writeImageToStream (img, o); }; t.tema (Cor::baseClaro); foto ("cru.png"); t.tema (Cor::baseEscuro); foto ("cru-escuro.png");
+      // arrasta 100 px em faders de alturas diferentes: a alca tem que andar 100 px
+      auto anda = [&] (int id) { FaixaUI u (m, m.motor.achar (id), t); u.setSize (80, 740); u.fader.setValue (0, J::dontSendNotification); auto src = J::Desktop::getInstance().getMainMouseSource(); auto ev = [&] (float y, bool d) { return J::MouseEvent (src, { 20.f, y }, J::ModifierKeys::leftButtonModifier, 1.f, 0, 0, 0, 0, &u.fader, &u.fader, J::Time::getCurrentTime(), { 20.f, 200.f }, J::Time::getCurrentTime(), 1, d); }; const float p0 = u.fader.getPositionOfValue (0); u.fader.mouseDown (ev (200, false)); u.fader.mouseDrag (ev (250, true)); u.fader.mouseDrag (ev (300, true)); const float p1 = u.fader.getPositionOfValue (u.fader.getValue()); u.fader.mouseUp (ev (300, true)); m.motor.achar (id)->fader = 1.f; return p1 - p0; };
+      const float c = anda (1), d = anda (401); printf ("       canal andou %.1f px, DCA andou %.1f px\n", c, d); ok (std::abs (c - 100) < 2 && std::abs (d - 100) < 2, "fader de canal e de DCA acompanham o mouse"); m.motor.achar (1)->fader = 0.f; }
+    montarExemplo (m); m.motor.preparar (48000, 64); auto ac = [&] (int i) { return m.motor.achar (i); };
     ok (m.motor.faixas.size() == 94 && ac (2)->saida == 101 && ac (101)->saida == 102 && ac (103)->saida == 102, "console: 64 canais, 16 grupos, 8 FX, 6 matrizes; caixa > bateria");
     ok (m.motor.faixasAtivas() == 20 + 10 + 1, "canais sem entrada nao gastam processador");
     for (auto& f : m.motor.faixas) if (f->tipo == Tipo::canal && f->entradaL >= 0) f->fader = J::Decibels::decibelsToGain (-3.f - (float) (f->id * 7 % 9)); ac (103)->fader = .3f; m.motor.envio (33, 201, true)->nivel = .5f; m.motor.envio (0, 301, true)->nivel = 1.f; ac (301)->saidaFis = 2;
@@ -135,9 +162,9 @@ int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Mesa PA" --tes
     { auto f = ac (18); f->alvoDb = -18; auto g = ac (37); g->usarAuto = false; auto& a = m.autotrim; m.lerNiveis(); a.comecar(); for (int i = 0; i < 40; ++i) { roda (10); m.lerNiveis(); } a.terminar (m.motor); ok (f->trim == 1.f, "AutoTrim so mede: nada muda antes de aplicar");
       a.aplicar (m.motor); roda (100); m.lerNiveis(); roda (400); m.lerNiveis(); ok (std::abs (emDb (f->vis[0]) + 18) < 0.5 && g->trim == 1.f, "AutoTrim: chega no alvo e respeita canal fora"); }
     ac (4)->mudo = true; if (ac (1)->inserts.size()) ac (1)->inserts[0]->ligado = false;
-    { Tela t (m); t.setSize (1440, 860); auto foto = [&] (J::Component& c, const char* n) { auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 1.f); auto f = pastaDados().getChildFile (n); f.deleteFile(); J::FileOutputStream o (f); J::PNGImageFormat().writeImageToStream (img, o); };
+    { Tela t (m); t.setSize (1440, 880); auto foto = [&] (J::Component& c, const char* n) { auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 1.f); auto f = pastaDados().getChildFile (n); f.deleteFile(); J::FileOutputStream o (f); J::PNGImageFormat().writeImageToStream (img, o); };
       for (int p : { 8, 11, 7, 1, 4 }) { m.pagina = p; t.refazer(); for (int i = 0; i < 12; ++i) { roda (4); t.atualizar(); } foto (t, ("tela" + J::String (p) + ".png").toRawUTF8()); }
-      PainelEnvios pe (m, ac (2)); foto (pe, "envios.png"); PainelAuto pa (m, [] {}); foto (pa, "auto.png"); m.pagina = 8; }
+      PainelEnvios pe (m, ac (2)); foto (pe, "envios.png"); PainelAuto pa (m, [] {}); foto (pa, "auto.png"); m.pagina = 8; t.tema (Cor::baseEscuro); for (int i = 0; i < 12; ++i) { roda (4); t.atualizar(); } foto (t, "escuro.png"); PainelAuto pb (m, [] {}); foto (pb, "auto-escuro.png"); t.tema (Cor::baseClaro); }
     for (int i = 0; i < 400; ++i) { auto f = m.motor.faixas[(size_t) r.nextInt ((int) m.motor.faixas.size())]; m.motor.definirSaida (f->id, 101 + r.nextInt (16)); roda (1); } ok (std::isfinite (S[0][0]), "troca de rotas com plugin rodando");
     m.modoSeguro = true; faltam = m.abrir (m.arquivo); if (m.lista.getNumTypes()) { auto e = plug (m.motor.achar (103)->inserts[0])->estado; ok (faltam.size() == 2 && e.getSize() > 0, "modo seguro abre sem plugin e guarda o ajuste"); }
     printf ("%d falha(s)\n", ruins); return ruins;
