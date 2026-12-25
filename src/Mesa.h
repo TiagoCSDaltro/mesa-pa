@@ -272,7 +272,7 @@ public:
             size_t k = 0;
             for (auto* p : e->getChildWithTagNameIterator ("INSERT"))
             {
-                J::PluginDescription d; if (auto* c = p->getFirstChildElement()) d.loadFromXml (*c); const int uid = p->getIntAttribute ("uid"); std::shared_ptr<Insert> i; for (auto& o : f->inserts) if (o->uid == uid) i = o; if (! i && k < f->inserts.size() && plug (f->inserts[k])->desc.name == d.name) i = f->inserts[k]; ++k;
+                J::PluginDescription d; if (auto* c = p->getFirstChildElement()) d.loadFromXml (*c); const int uid = p->getIntAttribute ("uid"); std::shared_ptr<Insert> i; for (auto& o : f->inserts) if (o->uid == uid && plug (o)->desc.name == d.name) i = o; if (! i && k < f->inserts.size() && plug (f->inserts[k])->desc.name == d.name) i = f->inserts[k]; ++k;
                 if (! i || plug (i)->desc.name != d.name) { ++fora; continue; } i->ligado = p->getBoolAttribute ("ligado", true); i->ativo = p->getBoolAttribute ("ativo", true); i->compensar = p->getBoolAttribute ("comp", true);
                 if (cenaComPlugins) { J::MemoryBlock m; m.fromBase64Encoding (p->getStringAttribute ("estado")); if (m.getSize() && plug (i)->desc.createIdentifierString() == d.createIdentifierString()) { plug (i)->lerEstado(); if (m != plug (i)->estado) plug (i)->porEstado (m); } }      // so mexe no plugin que mudou
             }
@@ -284,6 +284,14 @@ public:
     J::File arqCenas() const { return pastaDados().getChildFile ("cenas.xml"); }
     void porCenas (J::XmlElement& x) const { for (auto& c : cenas) if (c.x) { auto* e = x.createNewChildElement ("CENA"); e->setAttribute ("nome", c.nome); e->addChildElement (new J::XmlElement (*c.x)); } }
     bool salvarCenas() { J::XmlElement x ("CENAS"); porCenas (x); if (arqCenas().existsAsFile()) arqCenas().copyFileTo (arqCenas().withFileExtension ("anterior.xml")); sujo = true; return gravarSeguro (x, arqCenas()); }
+    bool exportarCenas (const J::File& f, int k = -1)    // -1 = todas
+    { J::XmlElement x ("CENAS"); x.setAttribute ("mesapa", 1); for (int i = 0; i < (int) cenas.size(); ++i) if (cenas[(size_t) i].x && (k < 0 || k == i)) { auto* e = x.createNewChildElement ("CENA"); e->setAttribute ("nome", cenas[(size_t) i].nome); e->addChildElement (new J::XmlElement (*cenas[(size_t) i].x)); } return gravarSeguro (x, f); }
+    int importarCenas (const J::File& f)                 // entram no fim da lista, sem mexer no som; -1 = arquivo que nao e de cena
+    {
+        auto x = J::parseXML (f); if (! x || (! x->hasTagName ("CENAS") && ! x->hasTagName ("MESA"))) return -1; int n = 0;
+        for (auto* e : x->getChildWithTagNameIterator ("CENA")) if (auto* c = e->getFirstChildElement(); c && c->hasTagName ("MESA")) { auto nome = e->getStringAttribute ("nome", "Cena"); auto tem = [&] (const J::String& s) { for (auto& o : cenas) if (o.nome == s) return true; return false; }; auto base = nome; for (int i = 2; tem (nome); ++i) nome = base + " (" + J::String (i) + ")"; cenas.push_back ({ nome, std::make_unique<J::XmlElement> (*c) }); ++n; }
+        if (n) salvarCenas(); return n;
+    }
     void lerCenas (const J::XmlElement& x) { cenas.clear(); for (auto* e : x.getChildWithTagNameIterator ("CENA")) if (auto* c = e->getFirstChildElement()) cenas.push_back ({ e->getStringAttribute ("nome"), std::make_unique<J::XmlElement> (*c) }); }
 
     // -------- atalhos --------

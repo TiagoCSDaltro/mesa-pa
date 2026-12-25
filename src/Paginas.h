@@ -109,12 +109,23 @@ struct BarraLado : J::Component, J::SettableTooltipClient       // navegacao e a
 
 struct PainelCenas : J::Component, J::ListBoxModel
 {
-    Mesa& m; std::function<void (int)> carregar; std::function<void (J::String)> avisar; std::function<void()> refez; J::ListBox lista { {}, this }; J::TextButton nova { "Gravar cena nova" }, volta { U ("Desfazer última cena") }; J::ToggleButton ajustes { U ("Incluir os ajustes dos plugins") };
+    Mesa& m; std::function<void (int)> carregar; std::function<void (J::String)> avisar; std::function<void()> refez; J::ListBox lista { {}, this }; J::TextButton nova { "Gravar cena nova" }, volta { U ("Desfazer última cena") }, abre { "Abrir arquivo..." }, salva { "Salvar todas..." }; std::unique_ptr<J::FileChooser> sel; J::ToggleButton ajustes { U ("Incluir os ajustes dos plugins") };
     PainelCenas (Mesa& x, std::function<void (int)> c, std::function<void (J::String)> a, std::function<void()> r) : m (x), carregar (std::move (c)), avisar (std::move (a)), refez (std::move (r))
     {
-        for (J::Component* c2 : { (J::Component*) &lista, (J::Component*) &nova, (J::Component*) &volta, (J::Component*) &ajustes }) addAndMakeVisible (c2); lista.setRowHeight (54); nova.setColour (J::TextButton::buttonColourId, Cor::destaque); nova.setColour (J::TextButton::textColourOffId, J::Colours::white);
+        for (J::Component* c2 : { (J::Component*) &lista, (J::Component*) &nova, (J::Component*) &volta, (J::Component*) &ajustes, (J::Component*) &abre, (J::Component*) &salva }) addAndMakeVisible (c2); lista.setRowHeight (54); nova.setColour (J::TextButton::buttonColourId, Cor::destaque); nova.setColour (J::TextButton::textColourOffId, J::Colours::white);
+        abre.onClick = [this] { importar(); }; salva.onClick = [this] { if (m.cenas.empty()) avisar (U ("Nenhuma cena para salvar.")); else exportar (-1); };
         J::Component::SafePointer<PainelCenas> s (this); nova.onClick = [s] { pedirTexto ("Nome da cena", "Cena " + J::String (s->m.cenas.size() + 1), [s] (J::String n) { if (s && n.isNotEmpty()) { s->m.gravarCena (-1, n); s->lista.updateContent(); s->lista.repaint(); s->avisar (U ("Cena gravada: ") + n); } }); };
         volta.onClick = [this] { if (m.desfazerCena()) { refez(); avisar (U ("Voltei para como estava antes da cena.")); } else avisar (U ("Nenhuma cena para desfazer.")); }; ajustes.setToggleState (m.cenaComPlugins, J::dontSendNotification); ajustes.onClick = [this] { m.cenaComPlugins = ajustes.getToggleState(); m.sujo = true; };
+    }
+    void exportar (int k)
+    {
+        const auto n = J::File::createLegalFileName (k < 0 ? J::String ("Cenas Mesa PA") : m.cenas[(size_t) k].nome); sel = std::make_unique<J::FileChooser> (k < 0 ? "Salvar todas as cenas" : "Salvar cena", J::File::getSpecialLocation (J::File::userDocumentsDirectory).getChildFile (n + ".mesacena"), "*.mesacena"); J::Component::SafePointer<PainelCenas> s (this);
+        sel->launchAsync (J::FileBrowserComponent::saveMode | J::FileBrowserComponent::canSelectFiles | J::FileBrowserComponent::warnAboutOverwriting, [s, k] (const J::FileChooser& c) { auto f = c.getResult(); if (! s || f == J::File()) return; f = f.withFileExtension ("mesacena"); s->avisar (s->m.exportarCenas (f, k) ? "Salvo em " + f.getFileName() : U ("NÃO consegui salvar o arquivo.")); });
+    }
+    void importar()
+    {
+        sel = std::make_unique<J::FileChooser> ("Abrir cenas do computador", J::File::getSpecialLocation (J::File::userDocumentsDirectory), "*.mesacena;*.mesapa"); J::Component::SafePointer<PainelCenas> s (this);
+        sel->launchAsync (J::FileBrowserComponent::openMode | J::FileBrowserComponent::canSelectFiles, [s] (const J::FileChooser& c) { auto f = c.getResult(); if (! s || f == J::File()) return; const int n = s->m.importarCenas (f); s->lista.updateContent(); s->lista.repaint(); s->repaint(); s->avisar (n < 0 ? U ("Esse arquivo não é de cenas da Mesa PA.") : n == 0 ? U ("Esse arquivo não tem nenhuma cena.") : J::String (n) + (n == 1 ? U (" cena entrou na lista. O som não mudou: clique em Carregar para usar.") : U (" cenas entraram na lista. O som não mudou: clique em Carregar para usar."))); });
     }
     int getNumRows() override { return (int) m.cenas.size(); }
     void paintListBoxItem (int i, J::Graphics& g, int w, int h, bool) override
@@ -131,12 +142,13 @@ struct PainelCenas : J::Component, J::ListBoxModel
         if (x <= 54 || e.mods.isPopupMenu())
         {
             J::PopupMenu p, ap; p.addItem (U ("Renomear…"), [s, i] { if (s) pedirTexto ("Nome da cena", s->m.cenas[(size_t) i].nome, [s, i] (J::String n) { if (s && n.isNotEmpty() && i < (int) s->m.cenas.size()) { s->m.cenas[(size_t) i].nome = n; s->m.salvarCenas(); s->lista.repaint(); } }); });
+            p.addItem (U ("Salvar esta cena no computador…"), [s, i] { if (s) s->exportar (i); });
             for (int d : { -1, 1 }) if (i + d >= 0 && i + d < (int) m.cenas.size()) p.addItem (d < 0 ? "Subir" : "Descer", [s, i, d] { if (! s) return; std::swap (s->m.cenas[(size_t) i], s->m.cenas[(size_t) (i + d)]); auto& c = s->m.cenaAtual; if (c == i) c = i + d; else if (c == i + d) c = i; for (auto& a : s->m.atalhos) if (a.tipo == Atalho::cena) { if (a.valor == i) a.valor = i + d; else if (a.valor == i + d) a.valor = i; } s->m.salvarCenas(); s->lista.repaint(); });
             ap.addItem ("Confirmar", [s, i] { if (! s) return; s->m.cenas.erase (s->m.cenas.begin() + i); auto& c = s->m.cenaAtual; if (c == i) c = -1; else if (c > i) --c; for (auto& a : s->m.atalhos) if (a.tipo == Atalho::cena) { if (a.valor == i) { a.tipo = Atalho::nada; } else if (a.valor > i) --a.valor; } s->m.salvarCenas(); s->lista.updateContent(); s->lista.repaint(); }); p.addSeparator(); p.addSubMenu ("Excluir", ap); p.showMenuAsync (J::PopupMenu::Options());
         }
     }
     void paint (J::Graphics& g) override { g.setColour (Cor::texto); g.setFont (J::FontOptions (20.f, J::Font::bold)); g.drawText ("Cenas", 0, 0, 200, 36, J::Justification::centredLeft); g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.5f)); g.drawFittedText (U ("A cena guarda fader, mute, pan, saída, envios, DCA e plugins ligados. Não mexe em nome, cor, entrada nem trim. Faixa marcada como SAFE (botão direito no nome) fica de fora."), getLocalBounds().removeFromBottom (36), J::Justification::centredLeft, 2); if (m.cenas.empty()) { g.setFont (J::FontOptions (15.f)); g.drawText (U ("Nenhuma cena ainda. Deixe a mesa pronta e clique em Gravar cena nova."), getLocalBounds(), J::Justification::centred); } }
-    void resized() override { auto r = getLocalBounds(); auto t = r.removeFromTop (36).reduced (0, 2); nova.setBounds (t.removeFromRight (160)); t.removeFromRight (6); volta.setBounds (t.removeFromRight (170)); t.removeFromRight (10); ajustes.setBounds (t.removeFromRight (240)); r.removeFromTop (10); r.removeFromBottom (42); lista.setBounds (r); }
+    void resized() override { auto r = getLocalBounds(); auto t = r.removeFromTop (36).reduced (0, 2); nova.setBounds (t.removeFromRight (160)); t.removeFromRight (6); volta.setBounds (t.removeFromRight (170)); t.removeFromRight (6); salva.setBounds (t.removeFromRight (118)); t.removeFromRight (6); abre.setBounds (t.removeFromRight (118)); t.removeFromRight (10); ajustes.setBounds (t.removeFromRight (230)); r.removeFromTop (10); r.removeFromBottom (42); lista.setBounds (r); }
 };
 
 struct PainelRotas : J::Component                    // tudo o que entra, sai e e enviado, uma faixa por linha
