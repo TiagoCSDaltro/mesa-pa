@@ -209,6 +209,8 @@ class Tela;
 struct BotaoInsert : J::Component
 {
     BotaoInsert() { setRepaintsOnMouseActivity (true); }
+    std::function<void (J::Point<int>)> pegar; std::function<void (J::Point<int>, bool)> levar; std::function<void (bool)> soltar; bool levando = false;
+    void mouseDrag (const J::MouseEvent& e) override { if (! estado || ! pegar || e.mods.isPopupMenu()) return; if (! levando) { if (e.getDistanceFromDragStart() < 7) return; levando = true; pegar (e.getScreenPosition()); } levar (e.getScreenPosition(), e.mods.isAltDown()); }
     std::function<void()> abrir, ligar, menu; J::String nome; int estado = 0;   // 0 vazio 1 ligado 2 desligado 3 falhou/ausente
     J::Colour cor;
     void paint (J::Graphics& g) override
@@ -221,7 +223,7 @@ struct BotaoInsert : J::Component
         g.setColour (estado == 2 ? Cor::fraco : Cor::texto); g.setFont (J::FontOptions (11.5f)); g.drawText (nome, r.withTrimmedLeft (17).withTrimmedRight (3), J::Justification::centredLeft, true);
     }
     void mouseUp (const J::MouseEvent& e) override
-    { if (! getLocalBounds().contains (e.getPosition())) return; if (estado && (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 500)) menu(); else if (estado && e.x < 17) ligar(); else abrir(); }
+    { if (levando) { levando = false; soltar (e.mods.isAltDown()); return; } if (! getLocalBounds().contains (e.getPosition())) return; if (estado && (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 500)) menu(); else if (estado && e.x < 17) ligar(); else abrir(); }
 };
 
 struct PainelAuto : J::Component, J::ListBoxModel, J::Timer   // AutoTrim geral, no master
@@ -632,6 +634,30 @@ public:
         marca.setVisible (dentro); if (dentro) { if (marca.getParentComponent() != &pista) pista.addChildComponent (marca); marca.setVisible (true); marca.setBounds (indiceEm (p) * passoX - 5, 0, 5, pista.getHeight()); marca.toFront (false); }
         for (int i = 0; i < botoes.size(); ++i) { const bool a = botoes[i]->getScreenBounds().contains (p); if (a != botoes[i]->alvo) { botoes[i]->alvo = a; botoes[i]->repaint(); } }
     }
+    // -------- arrastar plugins entre faixas (Option copia) --------
+    FaixaUI* faixaEm (J::Point<int> p) { auto dentro = [&] (FaixaUI& f) { return f.isShowing() && f.f->tipo != Tipo::dca && f.getScreenBounds().contains (p); }; if (vista.isVisible() && vista.getScreenBounds().contains (p)) for (auto& c : cartoes) if (dentro (*c)) return c.get(); if (mestre && dentro (*mestre)) return mestre.get(); if (painel && dentro (painel->faixa)) return &painel->faixa; return nullptr; }
+    static int espacoEm (FaixaUI& f, J::Point<int> p) { const int n = (int) f.f->inserts.size(), y = f.getLocalPoint (nullptr, p).y; for (int i = 0; i < kInserts; ++i) if (y < f.ins[i].getBottom()) return std::min (i, n); return n; }
+    void pegarPlugin (FaixaUI& f, int k, J::Point<int> p)
+    {
+        if (arr.id >= 0 || arrP.i) return; arrP = { f.f->inserts[(size_t) k], f.f->id, p, false }; arr.p = p; arr.aba = -1; arr.t = J::Time::getMillisecondCounter(); auto& b = f.ins[k]; fantasma.im = b.createComponentSnapshot (b.getLocalBounds(), true, 1.f); fantasma.pega = { b.getWidth() / 2, b.getHeight() / 2 }; fantasma.setSize (b.getWidth(), b.getHeight()); addAndMakeVisible (fantasma); fantasma.toFront (false); arrastarPlugin (p, false);
+    }
+    void arrastarPlugin (J::Point<int> p, bool copia)
+    {
+        if (! arrP.i) return; arr.p = p; arrP.copia = copia; fantasma.copia = copia; fantasma.setTopLeftPosition (getLocalPoint (nullptr, p) - fantasma.pega); fantasma.repaint();
+        auto* f = faixaEm (p); const bool cheia = f && (int) f->f->inserts.size() >= kInserts && (copia || f->f->id != arrP.de); if (! f) alvoP.setVisible (false); else { const int k = std::min (espacoEm (*f, p), kInserts - 1); alvoP.ruim = cheia; alvoP.linhaSo = k < (int) f->f->inserts.size(); auto b = getLocalArea (f, f->ins[k].getBounds()); addChildComponent (alvoP); alvoP.setBounds (alvoP.linhaSo ? b.withHeight (4).translated (0, -2) : b); alvoP.setVisible (true); alvoP.toFront (false); fantasma.toFront (false); alvoP.repaint(); }
+        for (auto* b : botoes) { const bool a = b->getScreenBounds().contains (p); if (a != b->alvo) { b->alvo = a; b->repaint(); } }
+    }
+    void soltarPlugin (bool copia)
+    {
+        if (! arrP.i) return; auto a = arrP; arrP = {}; fantasma.setVisible (false); fantasma.copia = false; alvoP.setVisible (false); auto* f = faixaEm (arr.p); const int k = f ? espacoEm (*f, arr.p) : 0; const int id = f ? f->f->id : -1;
+        J::Component::SafePointer<Tela> s (this); J::MessageManager::callAsync ([s, a, k, id, copia] { if (s) s->concluirPlugin (a.i, a.de, id, k, copia); });      // o botao que recebeu o clique ainda existe: conclui depois
+    }
+    void concluirPlugin (std::shared_ptr<Insert> i, int de, int para, int k, bool copia)
+    {
+        auto a = m.motor.achar (de), b = para >= 0 ? m.motor.achar (para) : nullptr; emMao.reset(); for (auto* x : botoes) { x->alvo = false; x->repaint(); } if (! a || ! b) return;
+        J::String erro; if (! copia && a != b) fecharJanela (i.get()); auto n = m.levarPlugin (i, *a, *b, k, copia, erro); if (! n) { avisar (erro.isNotEmpty() ? erro : U ("Não consegui levar o plugin."), 5000); return; }
+        textos(); if (copia) avisar (plug (n)->desc.name + U (" copiado para ") + U (rotulo (*b).c_str()) + ".", 3000); else if (a != b) avisar (plug (n)->desc.name + U (" foi de ") + U (rotulo (*a).c_str()) + " para " + U (rotulo (*b).c_str()) + ".", 3000);
+    }
     int abaEm (J::Point<int> p) const { for (auto* b : botoes) if (b->getScreenBounds().contains (p)) return b->pag; return -1; }
     void soltarFaixa()
     {
@@ -640,15 +666,16 @@ public:
     }
     void passoArrasto()                                 // 30 vezes por segundo: troca de pagina ao parar em cima e rola nas pontas
     {
-        if (arr.id < 0) return; const int aba = abaEm (arr.p); const auto t = J::Time::getMillisecondCounter(); if (aba != arr.aba) { arr.aba = aba; arr.t = t; }
-        if (aba >= 0 && aba != m.pagina && t - arr.t > 450) { m.pagina = aba; refazer(); arrastarFaixa (arr.p); return; }
-        const auto q = vista.getLocalPoint (nullptr, arr.p); if (q.y > 0 && q.y < vista.getHeight()) { const int d = q.x > vista.getWidth() - 40 ? 14 : q.x < 40 ? -14 : 0; if (d) { vista.setViewPosition (std::max (0, vista.getViewPositionX() + d), 0); arrastarFaixa (arr.p); } }
+        if (arr.id < 0 && ! arrP.i) return; const int aba = abaEm (arr.p); const auto t = J::Time::getMillisecondCounter(); if (aba != arr.aba) { arr.aba = aba; arr.t = t; }
+        if (aba >= 0 && aba != m.pagina && t - arr.t > 450) { if (canal >= 0) return; m.pagina = aba; refazer(); if (arrP.i) arrastarPlugin (arr.p, arrP.copia); else arrastarFaixa (arr.p); return; }
+        if (arrP.i) { const bool c = J::ModifierKeys::getCurrentModifiersRealtime().isAltDown(); if (c != arrP.copia) arrastarPlugin (arr.p, c); }
+        const auto q = vista.getLocalPoint (nullptr, arr.p); if (q.y > 0 && q.y < vista.getHeight()) { const int d = q.x > vista.getWidth() - 40 ? 14 : q.x < 40 ? -14 : 0; if (d) { vista.setViewPosition (std::max (0, vista.getViewPositionX() + d), 0); if (arrP.i) arrastarPlugin (arr.p, arrP.copia); else arrastarFaixa (arr.p); } }
     }
     void refazer()
     {
         if (m.pagina < 0 || m.pagina >= kFixas + (int) m.paginas.size()) m.pagina = 0;
         painel.reset(); if (canal >= 0 && ! m.existe (canal)) canal = -1;
-        if (arr.id >= 0 && ! emMao) for (auto& c : cartoes) if (c->f->id == arr.id) { emMao = std::move (c); addAndMakeVisible (*emMao); emMao->setAlpha (0.f); emMao->setBounds (-400, 0, emMao->getWidth(), emMao->getHeight()); break; }      // continua recebendo o mouse durante o arraste
+        if ((arr.id >= 0 || arrP.i) && ! emMao) for (auto& c : cartoes) if (c && c->f->id == (arrP.i ? arrP.de : arr.id)) { emMao = std::move (c); addAndMakeVisible (*emMao); emMao->setAlpha (0.f); emMao->setBounds (-400, 0, emMao->getWidth(), emMao->getHeight()); break; }      // continua recebendo o mouse durante o arraste
         emMaoAqui = false; cartoes.erase (std::remove (cartoes.begin(), cartoes.end(), nullptr), cartoes.end()); cartoes.clear(); pista.removeAllChildren(); folha.reset(); vista.setVisible (canal < 0 && modo == 0); lado.sel = vista2(); lado.repaint(); for (auto* b : { &bPlug, &bPlaca, &bTema, &bAtual }) b->setVisible (modo == 4 && canal < 0);
         if (canal < 0 && modo == 2) folha = std::make_unique<PainelCenas> (m, [this] (int k) { carregarCena (k); }, [this] (J::String s) { avisar (s, 3000); }, [this] { textos(); });
         if (canal < 0 && modo == 3) { auto fs = daPagina (m.pagina); fs.push_back (m.motor.master); folha = std::make_unique<PainelRotas> (m, fs, *this); } if (folha) addAndMakeVisible (*folha);
@@ -726,7 +753,7 @@ public:
     }
     void mostrarCpu (float a, float b) { cpuVis = a; cpuPico = b; const char* n[] { "WING-USB", "48 kHz", "64", "6.4 ms", "", "0" }; for (int i = 0; i < 6; ++i) { txtVisor[i] = i == 4 ? J::String (a, 0) + "%" : J::String (n[i]); corVisor[i] = J::Colour (0xff5ff0b8); } }      // so para os testes
 private:
-    void limparCartoes() { jAtalho.deleteAndZero(); folha.reset(); arr.id = -1; fantasma.setVisible (false); painel.reset(); canal = -1; cartoes.clear(); mestre.reset(); botoes.clear(); }
+    void limparCartoes() { arrP = {}; alvoP.setVisible (false); jAtalho.deleteAndZero(); folha.reset(); arr.id = -1; fantasma.setVisible (false); painel.reset(); canal = -1; cartoes.clear(); mestre.reset(); botoes.clear(); }
     template <class F> void fecharSe (F q) { janelas.erase (std::remove_if (janelas.begin(), janelas.end(), q), janelas.end()); }
     void nova() { janelas.clear(); if (! m.salvar (true)) { avisar (U ("Não consegui salvar a sessão atual, então não criei outra.")); return; } limparCartoes(); m.arqCenas().copyFileTo (m.arqCenas().withFileExtension ("anterior.xml")); m.consoleNovo(); m.salvarCenas(); m.salvar (true); refazer(); }
     void abas()
@@ -832,7 +859,9 @@ private:
     J::Component::SafePointer<JanelaSolta> jAuto, jPlaca, jBusca, jLat; BotaoMais mais; std::set<const Insert*> avisados; J::OwnedArray<Aba> botoes;
     J::Label aviso; J::Rectangle<int> visor[6]; J::String txtVisor[6]; J::Colour corVisor[6]; float cpuVis = 0, cpuPico = 0; J::Viewport vista; J::Component pista; std::vector<std::unique_ptr<FaixaUI>> cartoes; std::unique_ptr<FaixaUI> mestre; std::unique_ptr<PainelCanal> painel; int canal = -1; std::map<int, std::weak_ptr<Insert>> ultimos; BarraLado lado { m }; int modo = 0, ultimoCanal = -1; std::unique_ptr<J::Component> folha; J::Rectangle<int> areaAjustes; std::function<void (Tecla)> capturando; J::Component::SafePointer<JanelaSolta> jAtalho;
     struct Arrasto { int id = -1, de = 0; J::Point<int> p; J::uint32 t = 0; int aba = -1; } arr; std::unique_ptr<FaixaUI> emMao; bool emMaoAqui = false; int passoX = 80;
-    struct Fantasma : J::Component { J::Image im; J::Point<int> pega; Fantasma() { setInterceptsMouseClicks (false, false); } void paint (J::Graphics& g) override { g.setOpacity (.85f); g.drawImageAt (im, 0, 0); g.setOpacity (1.f); g.setColour (Cor::destaque); g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1), 6, 2); } } fantasma;
+    struct Fantasma : J::Component { J::Image im; J::Point<int> pega; Fantasma() { setInterceptsMouseClicks (false, false); } void paint (J::Graphics& g) override { g.setOpacity (.85f); g.drawImageAt (im, 0, 0); g.setOpacity (1.f); g.setColour (Cor::destaque); g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1), copia ? 4 : 6, 2); if (copia) { auto q = getLocalBounds().toFloat().removeFromRight (18).withSizeKeepingCentre (15, 15); g.setColour (Cor::verde); g.fillEllipse (q); g.setColour (J::Colours::white); g.setFont (J::FontOptions (15.f, J::Font::bold)); g.drawText ("+", q, J::Justification::centred); } } bool copia = false; } fantasma;
+    struct ArrPlugin { std::shared_ptr<Insert> i; int de = 0; J::Point<int> p; bool copia = false; } arrP;
+    struct AlvoP : J::Component { bool ruim = false, linhaSo = false; AlvoP() { setInterceptsMouseClicks (false, false); } void paint (J::Graphics& g) override { auto q = getLocalBounds().toFloat(); g.setColour (ruim ? Cor::verm : Cor::destaque); if (linhaSo) g.fillRoundedRectangle (q, 2); else { g.drawRoundedRectangle (q.reduced (1), 3, 2); g.setColour ((ruim ? Cor::verm : Cor::destaque).withAlpha (.25f)); g.fillRoundedRectangle (q, 3); } } } alvoP;
     struct Marca : J::Component { Marca() { setInterceptsMouseClicks (false, false); } void paint (J::Graphics& g) override { g.fillAll (Cor::destaque); } } marca;
     std::vector<std::unique_ptr<JanelaPlugin>> janelas; std::unique_ptr<Varredura> varre; std::unique_ptr<J::FileChooser> sel; J::uint32 some = 0; int conta = 0;
 };
@@ -857,6 +886,7 @@ inline FaixaUI::FaixaUI (Mesa& me, FaixaPtr x, Tela& t) : m (me), f (std::move (
     {
         addAndMakeVisible (ins[i]); ins[i].menu = [this, i] { menuInsert (i); };
         ins[i].ligar = [this, i] { auto& p = f->inserts[(size_t) i]; if (p->falhou) p->falhou = false; else p->ligado = ! p->ligado; m.sujo = true; textos(); };
+        ins[i].pegar = [this, i] (J::Point<int> p) { if (i < (int) f->inserts.size()) tela.pegarPlugin (*this, i, p); }; ins[i].levar = [this] (J::Point<int> p, bool c) { tela.arrastarPlugin (p, c); }; ins[i].soltar = [this] (bool c) { tela.soltarPlugin (c); };
         ins[i].abrir = [this, i] { if (i < (int) f->inserts.size()) tela.abrirPlugin (f->inserts[(size_t) i], U (rotulo (*f).c_str()) + "  |  " + plug (f->inserts[(size_t) i])->desc.name, cor()); else menuPlugins(); };
     }
     textos();

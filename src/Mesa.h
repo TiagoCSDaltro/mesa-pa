@@ -238,6 +238,20 @@ public:
     void entradasEmSequencia (bool ligar) { motor.segurar (true); for (auto& f : motor.faixas) if (f->tipo == Tipo::canal) motor.definirEntrada (*f, ligar ? f->id - 1 : -1); motor.segurar (false); sujo = true; }
     J::Colour cor (int id) const { auto i = cores.find (id); return i == cores.end() ? Cor::neutro : i->second; }
 
+    // -------- levar plugin de uma faixa para outra --------
+    // 'pos' = antes de qual espaco soltar, contando como a faixa esta na tela. Devolve o plugin que ficou no destino, ou nada.
+    std::shared_ptr<Insert> levarPlugin (const std::shared_ptr<Insert>& i, Faixa& de, Faixa& para, int pos, bool copiar, J::String& erro)
+    {
+        auto at = std::find (de.inserts.begin(), de.inserts.end(), i); if (at == de.inserts.end() || para.tipo == Tipo::dca) return {}; const bool mesma = &de == &para; const int k = (int) (at - de.inserts.begin()); pos = J::jlimit (0, (int) para.inserts.size(), pos);
+        if ((copiar || ! mesma) && (int) para.inserts.size() >= 8) { erro = J::String::fromUTF8 ("O canal de destino já tem 8 plugins."); return {}; }
+        if (! copiar)                                    // o mesmo plugin muda de lugar: ajuste, atalho e cena continuam com ele
+        {
+            if (mesma && (pos == k || pos == k + 1)) return i; if (mesma && pos > k) --pos; de.inserts.erase (de.inserts.begin() + k); para.inserts.insert (para.inserts.begin() + pos, i); motor.publicar(); sujo = true; return i;
+        }
+        plug (i)->lerEstado(); const auto est = plug (i)->estado; motor.segurar (true); auto n = inserir (para, plug (i)->desc, &est, erro); if (! n || (! plug (n)->inst && plug (i)->inst)) { if (n) para.inserts.pop_back(); motor.segurar (false); if (erro.isEmpty()) erro = J::String::fromUTF8 ("O plugin não abriu outra cópia."); return {}; }
+        n->ligado = i->ligado.load(); n->ativo = i->ativo; n->compensar = i->compensar; para.inserts.pop_back(); para.inserts.insert (para.inserts.begin() + pos, n); motor.segurar (false); sujo = true; return n;
+    }
+
     // -------- limpar faixa --------
     std::unique_ptr<J::XmlElement> faixaLimpa;           // para desfazer a ultima limpeza
     void guardarFaixa (const Faixa& f) { for (auto& i : f.inserts) plug (i)->lerEstado(); faixaLimpa.reset(); auto x = paraXml(); for (auto* e : x->getChildWithTagNameIterator ("FAIXA")) if (e->getIntAttribute ("id") == f.id) faixaLimpa = std::make_unique<J::XmlElement> (*e); }
