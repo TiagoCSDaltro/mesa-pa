@@ -15,9 +15,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(JUCE_DIR_LOCAL "" CACHE PATH "Pasta do JUCE")
 add_subdirectory(${JUCE_DIR_LOCAL} juce)
-juce_add_gui_app(MesaPA PRODUCT_NAME "Mesa PA" BUNDLE_ID "br.tiago.mesapa" COMPANY_NAME "Tiago"
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/arte/icone.png")
+  set(ICONE ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/arte/icone.png")
+endif()
+juce_add_gui_app(MesaPA ${ICONE} PRODUCT_NAME "Rack Live" BUNDLE_ID "br.tiago.mesapa" COMPANY_NAME "Tiago"
   MICROPHONE_PERMISSION_ENABLED TRUE
-  MICROPHONE_PERMISSION_TEXT "A Mesa PA recebe os canais da mesa pela interface de audio."
+  MICROPHONE_PERMISSION_TEXT "O Rack Live recebe os canais da mesa pela interface de audio."
   PLIST_TO_MERGE "<plist><dict><key>LSAppNapIsDisabled</key><true/></dict></plist>")
 target_sources(MesaPA PRIVATE src/Main.cpp src/Rede.cpp)
 juce_add_binary_data(MesaWeb SOURCES web/ipad.html web/icone.png)

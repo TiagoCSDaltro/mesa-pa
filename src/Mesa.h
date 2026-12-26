@@ -17,7 +17,7 @@ inline J::File pastaDados()
               #if JUCE_MAC
                .getChildFile ("Application Support")
               #endif
-               .getChildFile ("Mesa PA");
+               .getChildFile ("Mesa PA");      // nome antigo de proposito: e onde estao as sessoes ja gravadas
     f.createDirectory(); return f;
 }
 inline bool gravarSeguro (const J::XmlElement& x, const J::File& f)   // nunca deixa arquivo pela metade

@@ -28,17 +28,19 @@ jobs:
           cmake --build "$RUNNER_TEMP/b" --target MesaPA -j "$(sysctl -n hw.ncpu)"
       - name: Fazer o DMG
         run: |
-          APP="$(find "$RUNNER_TEMP/b/MesaPA_artefacts" -maxdepth 2 -name 'Mesa PA.app' | head -1)"
+          APP="$(find "$RUNNER_TEMP/b/MesaPA_artefacts" -maxdepth 2 -name 'Rack Live.app' | head -1)"
           codesign --force --deep -s - "$APP"
-          bash fazer_dmg.sh "$APP" "MesaPA-$VERSAO.dmg"
-          ditto -c -k --keepParent "$APP" "MesaPA-$VERSAO.zip"
+          bash fazer_dmg.sh "$APP" "RackLive-$VERSAO.dmg"
+          # ate a 0.2.18 o Atualizar so aceita "Mesa PA.app" dentro do zip
+          mkdir "$RUNNER_TEMP/z" && ditto "$APP" "$RUNNER_TEMP/z/Mesa PA.app" && ditto -c -k --keepParent "$RUNNER_TEMP/z/Mesa PA.app" "RackLive-$VERSAO.zip"
+          mkdir "$RUNNER_TEMP/v" && ditto -x -k "RackLive-$VERSAO.zip" "$RUNNER_TEMP/v" && codesign --verify --deep "$RUNNER_TEMP/v/Mesa PA.app" && test -x "$RUNNER_TEMP/v/Mesa PA.app/Contents/MacOS/Rack Live"
       - name: Guardar versao de teste
         if: "!contains(github.event.head_commit.message, '[publicar]')"
         uses: actions/upload-artifact@v4
         with:
-          name: MesaPA-teste-${{ env.VERSAO }}
-          path: MesaPA-*.dmg
+          name: RackLive-teste-${{ env.VERSAO }}
+          path: RackLive-*.dmg
           retention-days: 30
       - name: Publicar
         if: contains(github.event.head_commit.message, '[publicar]')
-        run: gh release create "v$VERSAO" "MesaPA-$VERSAO.dmg" "MesaPA-$VERSAO.zip" --target "$GITHUB_SHA" --title "Mesa PA $VERSAO" --notes "$(git log -1 --pretty=%b | sed "s, *\[publicar\],,")"
+        run: gh release create "v$VERSAO" "RackLive-$VERSAO.dmg" "RackLive-$VERSAO.zip" --target "$GITHUB_SHA" --title "Rack Live $VERSAO" --notes "$(git log -1 --pretty=%b | sed "s, *\[publicar\],,")"

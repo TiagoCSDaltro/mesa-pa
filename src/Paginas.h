@@ -126,13 +126,13 @@ struct PainelCenas : J::Component, J::ListBoxModel
     }
     void exportar (int k)
     {
-        const auto n = J::File::createLegalFileName (k < 0 ? J::String ("Cenas Mesa PA") : m.cenas[(size_t) k].nome); sel = std::make_unique<J::FileChooser> (k < 0 ? "Salvar todas as cenas" : "Salvar cena", J::File::getSpecialLocation (J::File::userDocumentsDirectory).getChildFile (n + ".mesacena"), "*.mesacena"); J::Component::SafePointer<PainelCenas> s (this);
+        const auto n = J::File::createLegalFileName (k < 0 ? J::String ("Cenas Rack Live") : m.cenas[(size_t) k].nome); sel = std::make_unique<J::FileChooser> (k < 0 ? "Salvar todas as cenas" : "Salvar cena", J::File::getSpecialLocation (J::File::userDocumentsDirectory).getChildFile (n + ".mesacena"), "*.mesacena"); J::Component::SafePointer<PainelCenas> s (this);
         sel->launchAsync (J::FileBrowserComponent::saveMode | J::FileBrowserComponent::canSelectFiles | J::FileBrowserComponent::warnAboutOverwriting, [s, k] (const J::FileChooser& c) { auto f = c.getResult(); if (! s || f == J::File()) return; f = f.withFileExtension ("mesacena"); s->avisar (s->m.exportarCenas (f, k) ? "Salvo em " + f.getFileName() : U ("NÃO consegui salvar o arquivo.")); });
     }
     void importar()
     {
-        sel = std::make_unique<J::FileChooser> ("Abrir cenas do computador", J::File::getSpecialLocation (J::File::userDocumentsDirectory), "*.mesacena;*.mesapa"); J::Component::SafePointer<PainelCenas> s (this);
-        sel->launchAsync (J::FileBrowserComponent::openMode | J::FileBrowserComponent::canSelectFiles, [s] (const J::FileChooser& c) { auto f = c.getResult(); if (! s || f == J::File()) return; const int n = s->m.importarCenas (f); s->lista.updateContent(); s->lista.repaint(); s->repaint(); s->avisar (n < 0 ? U ("Esse arquivo não é de cenas da Mesa PA.") : n == 0 ? U ("Esse arquivo não tem nenhuma cena.") : J::String (n) + (n == 1 ? U (" cena entrou na lista. O som não mudou: clique em Carregar para usar.") : U (" cenas entraram na lista. O som não mudou: clique em Carregar para usar."))); });
+        sel = std::make_unique<J::FileChooser> ("Abrir cenas do computador", J::File::getSpecialLocation (J::File::userDocumentsDirectory), "*.mesacena;*.racklive;*.mesapa"); J::Component::SafePointer<PainelCenas> s (this);
+        sel->launchAsync (J::FileBrowserComponent::openMode | J::FileBrowserComponent::canSelectFiles, [s] (const J::FileChooser& c) { auto f = c.getResult(); if (! s || f == J::File()) return; const int n = s->m.importarCenas (f); s->lista.updateContent(); s->lista.repaint(); s->repaint(); s->avisar (n < 0 ? U ("Esse arquivo não é de cenas do Rack Live.") : n == 0 ? U ("Esse arquivo não tem nenhuma cena.") : J::String (n) + (n == 1 ? U (" cena entrou na lista. O som não mudou: clique em Carregar para usar.") : U (" cenas entraram na lista. O som não mudou: clique em Carregar para usar."))); });
     }
     int getNumRows() override { return (int) m.cenas.size(); }
     void paintListBoxItem (int i, J::Graphics& g, int w, int h, bool) override

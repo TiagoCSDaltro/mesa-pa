@@ -14,7 +14,7 @@ struct Atualizador : J::Thread
     static J::String repo() { return MESA_REPO; }
     static J::String feed() { return J::SystemStats::getEnvironmentVariable ("MESA_FEED", "https://api.github.com/repos/" + repo() + "/releases/latest"); }
     static J::File base()     { return pastaDados().getChildFile ("atualizacao"); }
-    static J::File novo()     { return base().getChildFile ("nova/Mesa PA.app"); }
+    static J::File novo()     { auto v = base().getChildFile ("nova").findChildFiles (J::File::findDirectories, false, "*.app"); return v.isEmpty() ? base().getChildFile ("nova/Rack Live.app") : v[0]; }      // aceita o nome antigo e o novo
     static J::File anterior() { return pastaDados().getChildFile ("versao-anterior/Mesa PA.app"); }
 
     J::String versao() const { const J::ScopedLock l (tr); return ver; }
@@ -54,20 +54,30 @@ rm -f "$5"/rodando-*; rm -rf "$2"; mv "$4.t/Mesa PA.app" "$2"; touch "$5/voltou-
     {
         const auto atual = J::File::getSpecialLocation (J::File::currentApplicationFile);
         if (atual.getFullPathName().contains ("AppTranslocation") || atual.getFullPathName().startsWith ("/Volumes/"))
-            return J::String::fromUTF8 ("Arraste a Mesa PA para a pasta Aplicativos e abra de lá para poder atualizar.");
+            return J::String::fromUTF8 ("Arraste o Rack Live para a pasta Aplicativos e abra de lá para poder atualizar.");
         if (! app.exists()) return J::String::fromUTF8 ("Não encontrei a versão para instalar.");
         if (! atual.getParentDirectory().hasWriteAccess()) return J::String::fromUTF8 ("Sem permissão para trocar o programa nessa pasta.");
         auto s = base().getChildFile ("trocar.sh"); base().createDirectory(); if (! s.replaceWithText (roteiro(), false, false, "\n")) return J::String::fromUTF8 ("Não consegui preparar a troca.");
         auto origem = app; if (app == anterior()) { origem = base().getChildFile ("volta/Mesa PA.app"); origem.deleteRecursively(); origem.getParentDirectory().createDirectory(); if (! rodar ({ "/bin/cp", "-R", app.getFullPathName(), origem.getFullPathName() })) return "Falhou a copia."; }
         J::ChildProcess c;
-        return c.start (J::StringArray { "/bin/bash", s.getFullPathName(), J::String (getpid()), atual.getFullPathName(), origem.getFullPathName(), anterior().getParentDirectory().getFullPathName(), pastaDados().getFullPathName() }, 0) ? J::String() : J::String::fromUTF8 ("Não consegui iniciar a troca.");
+        return c.start (J::StringArray { "/bin/bash", s.getFullPathName(), J::String (getpid()), atual.getFullPathName(), origem.getFullPathName(), anterior().getParentDirectory().getFullPathName(), pastaDados().getFullPathName() }, 0) ? (trocando() = true, J::String()) : J::String::fromUTF8 ("Não consegui iniciar a troca.");
+    }
+    static bool& trocando() { static bool b = false; return b; }
+    // Quem veio da versao antiga pelo Atualizar fica com o arquivo "Mesa PA.app": ao fechar normalmente, ele passa a se chamar "Rack Live.app".
+    static J::File nomeCerto (const J::File& a) { return a.getFileName() == "Mesa PA.app" ? a.getSiblingFile ("Rack Live.app") : J::File(); }
+    static void acertarNome()
+    {
+       #if JUCE_MAC
+        const auto a = J::File::getSpecialLocation (J::File::currentApplicationFile), n = nomeCerto (a); if (trocando() || n == J::File() || n.exists() || a.getFullPathName().contains ("AppTranslocation") || a.getFullPathName().startsWith ("/Volumes/") || ! a.getParentDirectory().hasWriteAccess()) return;
+        J::ChildProcess c; c.start (J::StringArray { "/bin/bash", "-c", "for i in $(seq 100); do kill -0 \"$1\" 2>/dev/null || break; sleep 0.1; done; kill -0 \"$1\" 2>/dev/null && exit; [ -e \"$3\" ] || mv \"$2\" \"$3\"", "nome", J::String (getpid()), a.getFullPathName(), n.getFullPathName() }, 0);
+       #endif
     }
     static bool rodar (const J::StringArray& a) { J::ChildProcess c; return c.start (a, 0) && c.waitForProcessToFinish (120000) && c.getExitCode() == 0; }
 
     void run() override { if (tarefa == 0) olhar(); else pegar(); }
 private:
     void falhou (const char* t) { { const J::ScopedLock l (tr); porque = J::String::fromUTF8 (t); } fase = erro; }
-    std::unique_ptr<J::InputStream> ler (const J::String& u) { int st = 0; auto s = J::URL (u).createInputStream (J::URL::InputStreamOptions (J::URL::ParameterHandling::inAddress).withConnectionTimeoutMs (10000).withNumRedirectsToFollow (5).withStatusCode (&st).withExtraHeaders ("User-Agent: MesaPA\r\nAccept: */*")); return st == 200 ? std::move (s) : nullptr; }
+    std::unique_ptr<J::InputStream> ler (const J::String& u) { int st = 0; auto s = J::URL (u).createInputStream (J::URL::InputStreamOptions (J::URL::ParameterHandling::inAddress).withConnectionTimeoutMs (10000).withNumRedirectsToFollow (5).withStatusCode (&st).withExtraHeaders ("User-Agent: RackLive\r\nAccept: */*")); return st == 200 ? std::move (s) : nullptr; }
     void olhar()
     {
         fase = procurando; auto s = ler (feed()); if (! s) return falhou ("Não consegui consultar as atualizações. Confira a internet.");
@@ -89,9 +99,9 @@ private:
         }
         if (! J::SHA256 (z).toHexString().equalsIgnoreCase (soma)) { z.deleteFile(); return falhou ("O arquivo chegou corrompido e foi descartado. Nada mudou."); }
        #if JUCE_MAC
-        const bool ok = rodar ({ "/usr/bin/ditto", "-x", "-k", z.getFullPathName(), novo().getParentDirectory().getFullPathName() }) && rodar ({ "/usr/bin/codesign", "--verify", "--deep", novo().getFullPathName() });
+        const bool ok = rodar ({ "/usr/bin/ditto", "-x", "-k", z.getFullPathName(), base().getChildFile ("nova").getFullPathName() }) && rodar ({ "/usr/bin/codesign", "--verify", "--deep", novo().getFullPathName() });
        #else
-        const bool ok = J::ZipFile (z).uncompressTo (novo().getParentDirectory()).wasOk();
+        const bool ok = J::ZipFile (z).uncompressTo (base().getChildFile ("nova")).wasOk();
        #endif
         z.deleteFile(); if (! ok || ! novo().getChildFile ("Contents/MacOS").isDirectory()) return falhou ("A atualização veio com defeito e foi descartada. Nada mudou.");
         fase = pronto;

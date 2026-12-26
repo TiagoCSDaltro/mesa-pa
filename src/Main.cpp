@@ -9,18 +9,18 @@ struct App : J::JUCEApplication
 {
     struct Janela : J::DocumentWindow
     {
-        Janela (Mesa& m) : DocumentWindow ("Mesa PA " VERSAO_APP, Cor::fundo, allButtons)
+        Janela (Mesa& m) : DocumentWindow ("Rack Live " VERSAO_APP, Cor::fundo, allButtons)
         { setUsingNativeTitleBar (true); setContentOwned (new Tela (m), false); setResizable (true, false); auto area = J::Desktop::getInstance().getDisplays().getPrimaryDisplay() ? J::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds.toNearestInt().reduced (6, 20) : J::Rectangle<int> (0, 0, 1440, 880); centreWithSize (std::min (1600, area.getWidth()), std::min (960, area.getHeight())); setVisible (true); }
         void closeButtonPressed() override
         {
-            J::NativeMessageBox::showOkCancelBox (J::MessageBoxIconType::WarningIcon, U ("Fechar a Mesa PA?"), U ("O som do P.A. para na hora."), nullptr,
+            J::NativeMessageBox::showOkCancelBox (J::MessageBoxIconType::WarningIcon, U ("Fechar o Rack Live?"), U ("O som do P.A. para na hora."), nullptr,
                 J::ModalCallbackFunction::create ([] (int r) { if (r) quit(); }));
         }
     };
     std::unique_ptr<Mesa> mesa; std::unique_ptr<Janela> janela; std::unique_ptr<Remoto> remoto; std::unique_ptr<J::InterProcessLock> unica; std::unique_ptr<J::LookAndFeel> visual; J::File marca;
     int codigo = 0;
 
-    const J::String getApplicationName() override { return "Mesa PA"; }
+    const J::String getApplicationName() override { return "Rack Live"; }
     const J::String getApplicationVersion() override { return VERSAO_APP; }
     bool moreThanOneInstanceAllowed() override { return true; }
 
@@ -60,7 +60,8 @@ struct App : J::JUCEApplication
     {
         if (janela) if (auto* q = dynamic_cast<Tela*> (janela->getContentComponent())) { q->aposNiveis = nullptr; q->abrirIpad = nullptr; q->jIpad.deleteAndZero(); } remoto.reset();
         if (mesa && ! mesa->modoSeguro && janela) mesa->salvar (true);
-        marca.deleteFile(); janela.reset(); mesa.reset(); J::LookAndFeel::setDefaultLookAndFeel (nullptr); visual.reset(); unica.reset();
+        const bool foiAberto = janela != nullptr; marca.deleteFile(); janela.reset(); mesa.reset(); J::LookAndFeel::setDefaultLookAndFeel (nullptr); visual.reset(); unica.reset();
+        if (foiAberto) Atualizador::acertarNome();
     }
 
     // Processo separado: se um plugin derrubar a varredura, a mesa nao cai junto.
@@ -123,11 +124,11 @@ static void montarExemplo (Mesa& m)      // so para os testes
         m.paginas = { { "Bateria", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 101, 103, 102, 203, 204 } }, { "Banda", { 17, 18, 19, 20, 21, 22, 104, 105, 106, 107, 108 } }, { "Vozes", { 33, 34, 35, 36, 37, 109, 110, 201, 202 } }, { "Show", { 401, 402, 403, 404, 405, 102, 104, 106, 107, 109, 37, 201, 202 } } };
     }
 
-int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Mesa PA" --teste
+int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Rack Live" --teste
 {
     int ruins = 0; auto ok = [&] (bool c, const char* t) { printf ("%s  %s\n", c ? "ok   " : "FALHA", t); if (! c) ruins++; };
     auto dir = J::File (J::SystemStats::getEnvironmentVariable ("MESA_VST3", {}));
-    { ok (Atualizador::maisNova ("v0.2.10", "0.2.9") && ! Atualizador::maisNova ("0.2.9", "0.2.9") && ! Atualizador::maisNova ("v0.1.9", "0.2.0"), "compara versoes"); pastaDados().getChildFile ("trocar.sh").replaceWithText (Atualizador::roteiro(), false, false, "\n"); }
+    { ok (Atualizador::maisNova ("v0.2.10", "0.2.9") && ! Atualizador::maisNova ("0.2.9", "0.2.9") && ! Atualizador::maisNova ("v0.1.9", "0.2.0"), "compara versoes"); ok (Atualizador::nomeCerto (J::File ("/tmp/x/Mesa PA.app")).getFileName() == "Rack Live.app" && Atualizador::nomeCerto (J::File ("/tmp/x/Rack Live.app")) == J::File(), "acerta o nome antigo"); pastaDados().getChildFile ("trocar.sh").replaceWithText (Atualizador::roteiro(), false, false, "\n"); }
     if (J::SystemStats::getEnvironmentVariable ("MESA_FEED", {}).isNotEmpty())
     {
         const bool ruim = J::SystemStats::getEnvironmentVariable ("RUIM", {}).isNotEmpty(); Atualizador a; a.procurar (true); a.waitForThreadToExit (15000); ok (a.fase == Atualizador::disponivel && a.versao() == "9.9.9", "acha a versao nova");

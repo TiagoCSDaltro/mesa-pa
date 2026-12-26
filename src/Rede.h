@@ -9,7 +9,7 @@ class Rede : juce::Thread
 public:
     struct Pedido { int cliente; juce::var dados; }; struct Quem { int id; juce::String ip; };
     std::function<void()> chegou;                                   // chamado na linha da rede: so avise a tela
-    Rede() : Thread ("Rede da Mesa PA") {} ~Rede() override { desligar(); }
+    Rede() : Thread ("Rede do Rack Live") {} ~Rede() override { desligar(); }
     juce::String ligar (int porta, juce::String senha, juce::String chave);      // vazio = certo; senao, o motivo
     void desligar(); bool ligada() const { return isThreadRunning(); }
     bool pegar (Pedido&); void mandar (int cliente, const juce::String&);       // cliente 0 = todos os que entraram

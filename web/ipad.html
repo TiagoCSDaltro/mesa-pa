@@ -1,7 +1,7 @@
 <!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="utf-8"><title>Mesa PA</title>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Rack Live</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Mesa PA">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Rack Live">
 <link rel="apple-touch-icon" href="/icone.png"><link rel="icon" href="/icone.png"><link rel="manifest" href="/app.json">
 <style>
 :root{--az:#2f9fe0;--vm:#e5453c;--am:#f2c230;--vd:#5ff0b8;--tx:#e8edf3;--fr:#94a1b0;--l:80px}
@@ -49,7 +49,7 @@ button.mudo{background:linear-gradient(#f0564d,#c4352d)!important;color:#fff}
 <div id="meio"><div id="lado"></div><div style="flex:1;min-width:0;position:relative;display:flex"><div id="rola"></div><div id="cenas"></div></div><div id="pa" style="display:flex"></div></div>
 <div id="pags"></div></div>
 <div class="cap" id="cai"><h1>Sem conexão com a mesa</h1><p>O som continua no Mac, do jeito que estava. Reconectando…</p></div>
-<form class="cap" id="entra"><h1>Mesa PA</h1><p>Digite a senha que aparece no Mac, em Ajustes &gt; iPad e celular.</p><input id="senha" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]*" aria-label="Senha"><p id="erro"></p><button>Entrar</button></form>
+<form class="cap" id="entra"><h1>Rack Live</h1><p>Digite a senha que aparece no Mac, em Ajustes &gt; iPad e celular.</p><input id="senha" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]*" aria-label="Senha"><p id="erro"></p><button>Entrar</button></form>
 <script>
 'use strict';
 const $=i=>document.getElementById(i),mem={ler(k){try{return localStorage.getItem(k)}catch(e){return null}},por(k,v){try{localStorage.setItem(k,v)}catch(e){}}};

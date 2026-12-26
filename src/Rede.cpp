@@ -103,7 +103,7 @@ void Rede::http (Cliente& c)
     }
     if (via == "/") resp ("200 OK", "text/html; charset=utf-8", BinaryData::ipad_html, (size_t) BinaryData::ipad_htmlSize);
     else if (via == "/icone.png") resp ("200 OK", "image/png", BinaryData::icone_png, (size_t) BinaryData::icone_pngSize);
-    else if (via == "/app.json") { const std::string j = R"({"name":"Mesa PA","short_name":"Mesa PA","start_url":"/","display":"fullscreen","background_color":"#0f1319","theme_color":"#0f1319","icons":[{"src":"/icone.png","sizes":"180x180","type":"image/png"}]})"; resp ("200 OK", "application/manifest+json", j.data(), j.size()); }
+    else if (via == "/app.json") { const std::string j = R"({"name":"Rack Live","short_name":"Rack Live","start_url":"/","display":"fullscreen","background_color":"#0f1319","theme_color":"#0f1319","icons":[{"src":"/icone.png","sizes":"180x180","type":"image/png"}]})"; resp ("200 OK", "application/manifest+json", j.data(), j.size()); }
     else resp ("404 Not Found", "text/plain", "", 0);
 }
 

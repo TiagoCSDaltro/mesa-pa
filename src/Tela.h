@@ -751,7 +751,7 @@ public:
         g.setGradientFill (J::ColourGradient::vertical (Cor::fundo.brighter (Cor::escuro ? .04f : 0.f), 56, Cor::fundo.darker (Cor::escuro ? .35f : .04f), (float) getHeight())); g.fillAll();
         g.setGradientFill (J::ColourGradient::vertical (Cor::cartao.brighter (.07f), 0, Cor::cartao.darker (.15f), 56)); g.fillRect (0, 0, getWidth(), 56); g.setColour (J::Colours::black.withAlpha (Cor::escuro ? .7f : .12f)); g.fillRect (0, 56, getWidth(), 1);
         const float alt[] { 10, 22, 15 }; for (int i = 0; i < 3; ++i) { const float x = 16 + (float) i * 8; g.setColour (Cor::fosco); g.fillRoundedRectangle (x, 14, 3, 28, 1.5f); g.setColour (Cor::destaque); g.fillRoundedRectangle (x - 2, 14 + alt[i] - 3, 7, 6, 2); }      // marca: tres faders
-        g.setColour (Cor::texto); g.setFont (J::FontOptions (16.f, J::Font::bold)); g.drawText ("MESA PA", 46, 10, 90, 20, J::Justification::centredLeft); g.setColour (Cor::fraco); g.setFont (J::FontOptions (10.f)); g.drawText (J::String ("v") + VERSAO_APP, 46, 29, 90, 14, J::Justification::centredLeft);
+        g.setColour (Cor::texto); g.setFont (J::FontOptions (16.f, J::Font::bold)); g.drawText ("RACK LIVE", 46, 10, 96, 20, J::Justification::centredLeft); g.setColour (Cor::fraco); g.setFont (J::FontOptions (10.f)); g.drawText (J::String ("v") + VERSAO_APP, 46, 29, 90, 14, J::Justification::centredLeft);
         const char* n[] { "PLACA", "TAXA", "BUFFER", "LATÊNCIA TOTAL", "CPU", "FALHAS" };
         if (modo == 4 && canal < 0) { auto q = areaAjustes; g.setColour (Cor::texto); g.setFont (J::FontOptions (20.f, J::Font::bold)); g.drawText ("Ajustes", q.removeFromTop (56).withHeight (36), J::Justification::centredLeft); const char* d[] { "Interface de áudio, taxa e buffer. Buffer menor = menos latência.", "Procura os plugins AU e VST3 instalados neste Mac.", "Claro, escuro ou a cor de fundo que você quiser.", "Controle a mesa pela rede, com senha. O som continua todo neste Mac.", "Baixa e instala versões novas. Nada é instalado sem você mandar." }; g.setColour (Cor::fraco); g.setFont (J::FontOptions (14.f)); for (auto* x : d) g.drawText (U (x), q.removeFromTop (64).withTrimmedLeft (210), J::Justification::centredLeft); }
         for (int i = 0; i < 6; ++i)
@@ -813,18 +813,18 @@ private:
     }
     void carregar (const J::File& a)
     {
-        if (! Mesa::valida (a)) { avisar (U ("Esse arquivo não é uma sessão desta versão da Mesa PA. Nada foi mudado."), 5000); return; }
+        if (! Mesa::valida (a)) { avisar (U ("Esse arquivo não é uma sessão desta versão do Rack Live. Nada foi mudado."), 5000); return; }
         janelas.clear(); m.salvar (true); limparCartoes(); auto faltam = m.abrir (a); m.salvarCenas(); m.sujo = true; refazer();
         if (faltam.size()) avisar (U ("Não carregou: ") + faltam.joinIntoString (", "));
     }
     void escolher (bool salvar)
     {
-        sel = std::make_unique<J::FileChooser> (salvar ? U ("Salvar cópia da sessão") : U ("Abrir sessão"), J::File::getSpecialLocation (J::File::userDocumentsDirectory).getChildFile (U ("Sessão.mesapa")), "*.mesapa;*.xml");
+        sel = std::make_unique<J::FileChooser> (salvar ? U ("Salvar cópia da sessão") : U ("Abrir sessão"), J::File::getSpecialLocation (J::File::userDocumentsDirectory).getChildFile (U ("Sessão.racklive")), "*.racklive;*.mesapa;*.xml");
         const int fl = salvar ? (J::FileBrowserComponent::saveMode | J::FileBrowserComponent::canSelectFiles | J::FileBrowserComponent::warnAboutOverwriting) : (J::FileBrowserComponent::openMode | J::FileBrowserComponent::canSelectFiles);
         sel->launchAsync (fl, [this, salvar] (const J::FileChooser& c)
         {
             auto a = c.getResult(); if (a == J::File()) return;
-            if (salvar) { const bool ok = m.salvar (true) && gravarSeguro (*m.paraXml (true), a.withFileExtension ("mesapa")); avisar (ok ? U ("Cópia salva.") : U ("NÃO consegui salvar a cópia."), 3000); return; }
+            if (salvar) { const bool ok = m.salvar (true) && gravarSeguro (*m.paraXml (true), a.withFileExtension ("racklive")); avisar (ok ? U ("Cópia salva.") : U ("NÃO consegui salvar a cópia."), 3000); return; }
             carregar (a);
         });
     }
