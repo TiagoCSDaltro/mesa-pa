@@ -1,5 +1,6 @@
 // Tela da mesa: visual claro, cor por instrumento.
 #pragma once
+#include "BinaryData.h"
 #include "Atualizador.h"
 #include <set>
 inline J::String U (const char* s) { return J::String::fromUTF8 (s); }
@@ -743,6 +744,7 @@ public:
             s->ultimos[f->id] = i; s->textos(); if (s->painel && s->painel->f == f) s->painel->escolher (i); else s->abrirPlugin (i, U (rotulo (*f).c_str()) + "  |  " + d.name, s->m.cor (f->id)); if (s->jBusca) s->jBusca->closeButtonPressed();
         }), true);
     }
+    J::Image logo { J::ImageCache::getFromMemory (BinaryData::logo_png, BinaryData::logo_pngSize) };
     void excluirFaixa (int id) { auto f = m.motor.achar (id); if (! f) return; for (auto& i : f->inserts) fecharJanela (i.get()); if (jBusca) jBusca.deleteAndZero(); painel.reset(); cartoes.clear(); botoes.clear(); m.excluir (id); refazer(); }
     void tirarDaPagina (int id) { auto* l = m.listaDa (m.pagina); if (! l || ! m.podeTirar (id, m.pagina)) return; auto& v = *l; v.erase (std::remove (v.begin(), v.end(), id), v.end()); m.sujo = true; refazerDepois(); }
     void fecharJanela (const Insert* i) { if (painel && painel->sel.get() == i) painel->largar(); fecharSe ([i] (auto& x) { return x->ins.get() == i; }); }
@@ -750,7 +752,7 @@ public:
     {
         g.setGradientFill (J::ColourGradient::vertical (Cor::fundo.brighter (Cor::escuro ? .04f : 0.f), 56, Cor::fundo.darker (Cor::escuro ? .35f : .04f), (float) getHeight())); g.fillAll();
         g.setGradientFill (J::ColourGradient::vertical (Cor::cartao.brighter (.07f), 0, Cor::cartao.darker (.15f), 56)); g.fillRect (0, 0, getWidth(), 56); g.setColour (J::Colours::black.withAlpha (Cor::escuro ? .7f : .12f)); g.fillRect (0, 56, getWidth(), 1);
-        const float alt[] { 10, 22, 15 }; for (int i = 0; i < 3; ++i) { const float x = 16 + (float) i * 8; g.setColour (Cor::fosco); g.fillRoundedRectangle (x, 14, 3, 28, 1.5f); g.setColour (Cor::destaque); g.fillRoundedRectangle (x - 2, 14 + alt[i] - 3, 7, 6, 2); }      // marca: tres faders
+        g.setImageResamplingQuality (J::Graphics::highResamplingQuality); g.drawImage (logo, J::Rectangle<float> (5, 9, 38, 38));
         g.setColour (Cor::texto); g.setFont (J::FontOptions (16.f, J::Font::bold)); g.drawText ("RACK LIVE", 46, 10, 96, 20, J::Justification::centredLeft); g.setColour (Cor::fraco); g.setFont (J::FontOptions (10.f)); g.drawText (J::String ("v") + VERSAO_APP, 46, 29, 90, 14, J::Justification::centredLeft);
         const char* n[] { "PLACA", "TAXA", "BUFFER", "LATÊNCIA TOTAL", "CPU", "FALHAS" };
         if (modo == 4 && canal < 0) { auto q = areaAjustes; g.setColour (Cor::texto); g.setFont (J::FontOptions (20.f, J::Font::bold)); g.drawText ("Ajustes", q.removeFromTop (56).withHeight (36), J::Justification::centredLeft); const char* d[] { "Interface de áudio, taxa e buffer. Buffer menor = menos latência.", "Procura os plugins AU e VST3 instalados neste Mac.", "Claro, escuro ou a cor de fundo que você quiser.", "Controle a mesa pela rede, com senha. O som continua todo neste Mac.", "Baixa e instala versões novas. Nada é instalado sem você mandar." }; g.setColour (Cor::fraco); g.setFont (J::FontOptions (14.f)); for (auto* x : d) g.drawText (U (x), q.removeFromTop (64).withTrimmedLeft (210), J::Justification::centredLeft); }

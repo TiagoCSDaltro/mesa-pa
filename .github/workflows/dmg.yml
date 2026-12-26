@@ -29,6 +29,7 @@ jobs:
       - name: Fazer o DMG
         run: |
           APP="$(find "$RUNNER_TEMP/b/MesaPA_artefacts" -maxdepth 2 -name 'Rack Live.app' | head -1)"
+          ls "$APP"/Contents/Resources/*.icns
           codesign --force --deep -s - "$APP"
           bash fazer_dmg.sh "$APP" "RackLive-$VERSAO.dmg"
           # ate a 0.2.18 o Atualizar so aceita "Mesa PA.app" dentro do zip
