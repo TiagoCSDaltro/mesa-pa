@@ -35,6 +35,23 @@ jobs:
           # ate a 0.2.18 o Atualizar so aceita "Mesa PA.app" dentro do zip
           mkdir "$RUNNER_TEMP/z" && ditto "$APP" "$RUNNER_TEMP/z/Mesa PA.app" && ditto -c -k --keepParent "$RUNNER_TEMP/z/Mesa PA.app" "RackLive-$VERSAO.zip"
           mkdir "$RUNNER_TEMP/v" && ditto -x -k "RackLive-$VERSAO.zip" "$RUNNER_TEMP/v" && codesign --verify --deep "$RUNNER_TEMP/v/Mesa PA.app" && test -x "$RUNNER_TEMP/v/Mesa PA.app/Contents/MacOS/Rack Live"
+      - name: Testar a tela no Mac
+        if: "!contains(github.event.head_commit.message, '[publicar]')"
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          APP="$(find "$RUNNER_TEMP/b/MesaPA_artefacts" -maxdepth 2 -name 'Rack Live.app' | head -1)"; export MESA_DADOS="$RUNNER_TEMP/md"; mkdir -p "$MESA_DADOS"
+          "$APP/Contents/MacOS/Rack Live" --teste-mac > "$RUNNER_TEMP/mac.txt" 2>&1 & P=$!; for i in $(seq 180); do kill -0 $P 2>/dev/null || break; sleep 1; done; kill -9 $P 2>/dev/null || true
+          python3 - <<'PY'
+          import os,base64
+          d=os.environ['RUNNER_TEMP']; esc=lambda s:s.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          print('::notice title=mac::'+esc(open(d+'/mac.txt',errors='replace').read()[-6000:]))
+          for n in ('mac1','mac2'):
+              p=d+'/md/'+n+'.jpg'
+              if os.path.exists(p):
+                  b=base64.b64encode(open(p,'rb').read()).decode()
+                  for k in range(0,len(b),50000): print(f'::notice title={n}-{k//50000}::'+b[k:k+50000])
+          PY
       - name: Guardar versao de teste
         if: "!contains(github.event.head_commit.message, '[publicar]')"
         uses: actions/upload-artifact@v4

@@ -22,10 +22,10 @@ juce_add_gui_app(MesaPA ${ICONE} PRODUCT_NAME "Rack Live" BUNDLE_ID "br.tiago.me
   MICROPHONE_PERMISSION_ENABLED TRUE
   MICROPHONE_PERMISSION_TEXT "O Rack Live recebe os canais da mesa pela interface de audio."
   PLIST_TO_MERGE "<plist><dict><key>LSAppNapIsDisabled</key><true/></dict></plist>")
-target_sources(MesaPA PRIVATE src/Main.cpp src/Rede.cpp)
+target_sources(MesaPA PRIVATE src/Main.cpp src/Rede.cpp src/Encaixe.cpp)
 juce_add_binary_data(MesaWeb SOURCES web/ipad.html web/icone.png web/logo.png)
 if(APPLE)
-  target_sources(MesaPA PRIVATE src/Teclas.mm)
+  target_sources(MesaPA PRIVATE src/Teclas.mm src/EncaixeMac.mm)
 endif()
 target_compile_definitions(MesaPA PRIVATE VERSAO_APP="${VERSAO}" MESA_REPO="${MESA_REPO}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1
   $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
