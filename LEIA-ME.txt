@@ -30,14 +30,25 @@ IPAD E CELULAR: Ajustes > iPad e celular > Ligar. Aponte a camera para o QR ou d
 No iPad, entrada, trim, alvo, pan e saida ficam na faixa. Toque no nome do canal: plugins (colocar, tirar, ordem), mandadas, DCA, nome e cor. Toque no plugin para mexer e de novo para fechar. ROTAS mostra a entrada e a saida de todos os canais da pagina.
 PLUGINS NO MAC: um clique abre dentro do rack, outro fecha. Se for grande, encolhe para caber. "Abrir externo" abre em janela.
 MOVER OU COPIAR CANAL: botao direito no nome do canal. Mover leva tudo e o som nao para; se o destino estiver em uso, trocam de lugar. Copiar leva tudo menos a entrada e comeca mutado.
-SOLO: o S ao lado do MUTE. Sai no P.A. (os outros calam) ou, com botao direito, numa saida de fone sem mexer no P.A. O SOLO do alto pisca enquanto houver solo; clique nele para tirar todos.
+SOLO: o S ao lado do MUTE. O primeiro solo pergunta onde sair: numa saida de fone (o P.A. nao muda) ou no P.A. (os outros calam). O SOLO do alto pisca enquanto houver solo; clique nele para tirar todos.
 FALHAS: mostra as do ultimo minuto. Clique para ver o total, a causa provavel e zerar.
 NOMES: dois cliques no nome, digite, Tab vai para o proximo. Botao direito no nome: cor, limpar (plugins ou tudo), SAFE, excluir.
-CENAS: guardam fader, mute, pan, fase, saida, envios, DCA e plugins. Nao mexem em nome, cor, entrada nem trim. Faixa SAFE fica de fora.
+CENAS: guardam fader, mute, pan, fase, saida, envios, DCA e plugins. Nao mexem em nome, cor, entrada, trim, P.A., matrizes nem faders dos DCAs. Tres pontos da cena > O que esta cena muda. Faixa SAFE e plugin protegido (botao direito no plugin) ficam de fora.
   Em arquivo: Salvar todas, ou os tres pontos da cena > Salvar esta cena no computador. Abrir arquivo traz de volta para a lista.
 ATALHOS: 16 botoes. Clique num vazio para montar: ligar/desligar plugins, mutar faixas, cenas, TAP, pagina ou tom do afinador. Cada um pode ter uma tecla.
 TOM DO AFINADOR: o atalho muda nota e escala de todos os afinadores de uma vez (ou so dos escolhidos).
 VINCULAR: botao direito no plugin > Vincular com outros canais. Mexeu em um, mexe em todos. Ligar e desligar continua separado.
 AUTOTRIM: mude o alvo no botao do canal ou no painel (- e +, ou clique no numero para digitar). Medir (30 s) mostra o resultado; o som so muda em Aplicar trims.
-SE CAIR: reabre sozinha. Depois de 3 quedas seguidas abre sem plugins, com os ajustes guardados.
-Os ajustes dos plugins sao salvos ao fechar a janela do plugin ou em Salvar.
+BASICO DO CANAL: HP, G, EQ e C na faixa. Corte de graves, gate, equalizador e compressor da propria mesa, sem plugin, sem atraso e valendo no modo seguro.
+LIMITER FINAL: botao LIM no P.A. e nas matrizes. Vem ligado em -1 dBFS.
+SIDE CHAIN: botao direito no plugin > Side chain. Vem de canal (depois do trim), grupo ou FX.
+ENVIOS NOS FADERS: botao Faders, embaixo a direita. Escolha o efeito, grupo ou matriz.
+DELAY E CANAL MONO: no botao da entrada. Delay de saida, alinhar com o P.A. e saida direta de grupo ou canal: no botao da saida.
+DESFAZER: setas no alto ou Cmd+Z. Refazer: Cmd+Shift+Z. Sessao > Voltar para uma copia de antes.
+NUCLEOS: Ajustes > Nucleos. So divide quando ha carga.
+MIDI: Ajustes > MIDI. Aprender: botao direito no nome da faixa, ou dentro do atalho.
+GRAVAR E TOCAR: Ajustes. Grava cada entrada em um arquivo (Musica/Rack Live) e toca de volta no lugar das entradas.
+SE CAIR: reabre sozinha. Plugin que derruba ao abrir, ou que trava, fica de fora na volta; o que cai tocando, na segunda vez. Os ajustes ficam guardados. Os motivos ficam em ultima-queda.txt e quedas.xml.
+AJUSTE DE PLUGIN: guardado sozinho uns 2 segundos depois de soltar o controle.
+SESSAO COM DEFEITO: abre a copia boa mais nova e guarda a ruim a parte.
+FALHAS: Copiar relatorio leva tudo; o diario fica em falhas.txt.

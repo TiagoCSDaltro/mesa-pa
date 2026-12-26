@@ -185,7 +185,7 @@ public:
     {
         J::addDefaultFormatsToManager (formatos);
         if (auto x = J::parseXML (pastaDados().getChildFile ("plugins.xml"))) lista.recreateFromXml (*x);
-        arquivo = pastaDados().getChildFile ("sessao.xml"); if (auto x = J::parseXML (arqAjustes())) nucleos = x->getIntAttribute ("nucleos", -1);
+        arquivo = pastaDados().getChildFile ("sessao.xml"); if (auto x = J::parseXML (arqAjustes())) { nucleos = x->getIntAttribute ("nucleos", -1); pastaGrav = x->getStringAttribute ("gravacoes"); for (auto& s : J::StringArray::fromTokens (x->getStringAttribute ("semGravar"), false)) semGravar.insert (s.getIntValue()); }
         if (auto x = J::parseXML (arquivo)) if (! x->hasAttribute ("cru")) { arquivo.moveFileTo (antiga()); }      // sessao com os nomes de exemplo das primeiras versoes
         consoleNovo();
     }
@@ -193,7 +193,10 @@ public:
     Equipe equipe { motor }; int nucleos = -1;                       // -1 = automatico; senao, quantos ajudantes
     static J::File arqAjustes() { return pastaDados().getChildFile ("ajustes.xml"); }
     int ajudantes() const { return nucleos < 0 ? Equipe::automatico() : nucleos; }
-    void porNucleos (int n) { nucleos = n; J::XmlElement x ("AJUSTES"); x.setAttribute ("nucleos", n); gravarSeguro (x, arqAjustes()); auto* d = placa.getCurrentAudioDevice(); if (d) equipe.comecar (ajudantes(), d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(), d->getWorkgroup()); }
+    std::set<int> semGravar; J::String pastaGrav;                       // gravador: canais que ficam de fora e onde salvar
+    J::File ondeGravar() const { return pastaGrav.isEmpty() ? Gravador::base() : J::File (pastaGrav); }
+    void guardarAjustes() { J::XmlElement x ("AJUSTES"); x.setAttribute ("nucleos", nucleos); if (pastaGrav.isNotEmpty()) x.setAttribute ("gravacoes", pastaGrav); J::StringArray s; for (int i : semGravar) s.add (J::String (i)); if (s.size()) x.setAttribute ("semGravar", s.joinIntoString (" ")); gravarSeguro (x, arqAjustes()); }
+    void porNucleos (int n) { nucleos = n; guardarAjustes(); auto* d = placa.getCurrentAudioDevice(); if (d) equipe.comecar (ajudantes(), d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(), d->getWorkgroup()); }
 
     static J::File antiga() { return pastaDados().getChildFile ("sessao-de-exemplo.mesapa"); }
     void abrirPlaca()
