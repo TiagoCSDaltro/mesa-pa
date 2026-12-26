@@ -60,6 +60,7 @@ struct App : J::JUCEApplication
         if (J::SystemStats::getEnvironmentVariable ("MESA_PLACA_FALSA", {}).isNotEmpty()) mesa->placa.addAudioDeviceType (std::make_unique<TipoFalso> (pastaDados().getChildFile ("placa-ligada")));
         mesa->abrirPlaca();
        #endif
+        if (J::SystemStats::getEnvironmentVariable ("MESA_AUTOTESTE", {}).isNotEmpty()) J::Timer::callAfterDelay (3000, [tela] { tela->abrirTeste(); if (auto* p = dynamic_cast<PainelTeste*> (tela->jTeste->getContentComponent())) { p->seg = 10; p->iniciar(); } });      // so nos testes
         if (queda) { mesa->contarQueda (*queda); tela->mostrarQueda(); }
         pastaDados().getChildFile ("abrindo").deleteFile(); pastaDados().getChildFile ("abriu-ok").create(); auto voltou = pastaDados().getChildFile ("voltou-versao");
         if (voltou.existsAsFile()) { voltou.deleteFile(); tela->avisar (U ("A versão nova não abriu neste Mac. Voltei para a anterior, com sua sessão intacta.")); }

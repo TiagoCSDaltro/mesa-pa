@@ -381,6 +381,7 @@ public:
     int latenciaMaisLento() const { return latenciaPior; }                 // caminho mais atrasado de verdade
     int latenciaDe (int id) const { auto i = latFaixa.find (id); return i == latFaixa.end() ? 0 : i->second; }   // da entrada ate a saida desta faixa
     bool noCaminhoMaisLento (int id) const { return critico.count (id) > 0; }
+    bool processando (int id) const { return latFaixa.count (id) > 0; }
     int faixasAtivas() const { return ativos; }
 
     // chamar so com o audio parado

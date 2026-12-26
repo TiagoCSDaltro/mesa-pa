@@ -48,7 +48,8 @@ DESFAZER: setas no alto ou Cmd+Z. Refazer: Cmd+Shift+Z. Sessao > Voltar para uma
 NUCLEOS: Ajustes > Nucleos. So divide quando ha carga.
 MIDI: Ajustes > MIDI. Aprender: botao direito no nome da faixa, ou dentro do atalho.
 GRAVAR E TOCAR: Ajustes. Grava cada entrada em um arquivo (Musica/Rack Live) e toca de volta no lugar das entradas.
-SE CAIR: reabre sozinha. Plugin que derruba ao abrir, ou que trava, fica de fora na volta; o que cai tocando, na segunda vez. Os ajustes ficam guardados. Os motivos ficam em ultima-queda.txt e quedas.xml.
+TESTAR ESTA SESSAO: Ajustes. Mede cada plugin e a mesa toda com ruido, sem som no P.A. O resultado fica em teste-da-sessao.txt.
+SE CAIR: reabre sozinha e diz qual plugin foi. Plugin que derruba ao abrir, ou que trava, fica de fora na volta; o que cai tocando, na segunda vez. Os ajustes ficam guardados. Os motivos ficam em ultima-queda.txt e quedas.xml.
 AJUSTE DE PLUGIN: guardado sozinho uns 2 segundos depois de soltar o controle.
 SESSAO COM DEFEITO: abre a copia boa mais nova e guarda a ruim a parte.
 FALHAS: Copiar relatorio leva tudo; o diario fica em falhas.txt.
