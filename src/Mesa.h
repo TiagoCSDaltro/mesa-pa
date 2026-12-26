@@ -195,6 +195,17 @@ public:
     int ajudantes() const { return nucleos < 0 ? Equipe::automatico() : nucleos; }
     std::set<int> semGravar; J::String pastaGrav;                       // gravador: canais que ficam de fora e onde salvar
     J::File ondeGravar() const { return pastaGrav.isEmpty() ? Gravador::base() : J::File (pastaGrav); }
+    // Gravacao do culto inteiro: se o programa cair no meio, a mesa volta e continua numa pasta nova ao lado.
+    static J::File arqGravando() { return pastaDados().getChildFile ("gravando.txt"); } J::String msgGrav; bool retomar = false;
+    std::map<int, J::String> pistasGrav() const { std::map<int, J::String> n; for (auto& f : motor.faixas) if (f->tipo == Tipo::canal && ! semGravar.count (f->id)) { const auto r = J::String::fromUTF8 (rotulo (*f).c_str()); const int a = f->entradaL, b = f->entradaR; if (a >= 0 && ! n.count (a)) n[a] = b >= 0 ? r + " E" : r; if (b >= 0 && ! n.count (b)) n[b] = r + " D"; } return n; }
+    J::String gravar (bool pa, const J::File& onde) { const auto e = gravador.gravar (onde, pistasGrav(), pa); if (e.isEmpty()) arqGravando().replaceWithText (onde.getFullPathName() + "\n" + (pa ? "1" : "0")); return e; }
+    J::String gravar (bool pa) { return gravar (pa, ondeGravar().getChildFile (J::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M"))); }
+    void pararGravacao() { gravador.parar(); arqGravando().deleteFile(); retomar = false; }
+    void passoGravacao()
+    {
+        if (gravador.gravando() && gravador.encheu()) { pararGravacao(); msgGrav = J::String::fromUTF8 ("Parei a gravação: o disco está quase cheio. O que foi gravado está salvo."); }
+        if (! gravador.gravando() && retomar && certa && placa.getCurrentAudioDevice()) { retomar = false; auto l = J::StringArray::fromLines (arqGravando().loadFileAsString()); if (l[0].isEmpty()) return; const auto e = gravar (l[1] != "0", J::File (l[0])); msgGrav = e.isEmpty() ? J::String::fromUTF8 ("A gravação continuou sozinha, numa pasta nova: ") + gravador.pastaAtual().getFileName() : J::String::fromUTF8 ("A gravação não pôde continuar: ") + e; }
+    }
     void guardarAjustes() { J::XmlElement x ("AJUSTES"); x.setAttribute ("nucleos", nucleos); if (pastaGrav.isNotEmpty()) x.setAttribute ("gravacoes", pastaGrav); J::StringArray s; for (int i : semGravar) s.add (J::String (i)); if (s.size()) x.setAttribute ("semGravar", s.joinIntoString (" ")); gravarSeguro (x, arqAjustes()); }
     void porNucleos (int n) { nucleos = n; guardarAjustes(); auto* d = placa.getCurrentAudioDevice(); if (d) equipe.comecar (ajudantes(), d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(), d->getWorkgroup()); }
 
@@ -626,11 +637,26 @@ public:
         J::String l = J::Time::getCurrentTime().formatted ("%d/%m %H:%M:%S") + "  bloco em " + J::String (J::roundToInt (pior * 100)) + "%  "; for (auto& [s, n] : v) l << s << (n > 1 ? " x" + J::String (n) : J::String()) << "; "; if (acao.isNotEmpty() && J::Time::getMillisecondCounter() - tAcao < 6000) l << "logo depois de: " << acao;
         diario.add (l); while (diario.size() > 200) diario.remove (0); if (++gravadas < 3000) { auto f = pastaDados().getChildFile ("falhas.txt"); if (f.getSize() > 400000) f.moveFileTo (pastaDados().getChildFile ("falhas-antigas.txt")); f.appendText (l + "\n"); }
     }
+    // O que dizer ao tecnico depois de uma queda. Vazio = nada novo para contar.
+    std::shared_ptr<Insert> culpado; J::String avisoQueda, tituloQueda; int nQueda = 0;
+    void contarQueda (const guarda::Queda& q)
+    {
+        auto U = [] (const char* s) { return J::String::fromUTF8 (s); }; J::StringArray n; culpado.reset(); for (int u : q.uids) { bool tem = false; paraTodos ([&] (auto& i) { if (i->uid == u) { tem = true; if (q.uids.size() == 1) culpado = i; } }); if (tem) n.add (nomeDoPlugin (u)); } if (n.isEmpty() && q.nome.isNotEmpty()) n.add (q.nome);
+        const bool fora = culpado && plug (culpado)->foraDaqui; const auto hora = J::Time (q.quando).formatted ("%H:%M:%S"); const auto guardado = U (" Ele ficou de fora para o som continuar. Os ajustes estão guardados."); J::String s; tituloQueda = U ("O programa fechou sozinho às ") + hora;
+        if (n.size() == 1 && q.fase == "abrindo") { tituloQueda = U ("Plugin que fechou o programa: ") + n[0]; s = U ("Ele derrubou o programa às ") + hora + U (", na hora de abrir.") + (fora ? guardado : J::String()); }
+        else if (n.size() == 1 && q.fase == "travou") { tituloQueda = "Plugin que travou: " + n[0]; s = U ("Ele parou de responder às ") + hora + U (" e a mesa precisou reabrir.") + (fora ? guardado : J::String()); }
+        else if (n.size() == 1) { tituloQueda = U ("Provável culpado: ") + n[0]; s = U ("O programa fechou sozinho às ") + hora + U (", enquanto este plugin processava o som.") + (fora ? U (" Foi a segunda vez.") + guardado : U (" Ele voltou funcionando. Se cair de novo por causa dele, fica de fora sozinho.")); }
+        else if (q.modulo.isNotEmpty()) { tituloQueda = U ("Provável culpado: ") + q.modulo; s = U ("O programa fechou sozinho às ") + hora + U (" dentro do código deste plugin") + (q.modulo.containsIgnoreCase ("WaveShell") ? U (" (WaveShell é o pacote que roda todos os plugins da Waves)") : J::String()) + (n.size() > 1 ? U (". Estavam processando: ") + n.joinIntoString (", ") : J::String()) + "."; }
+        else if (n.size() > 1) s = U ("Provavelmente foi um destes plugins, que processavam o som juntos: ") + n.joinIntoString (", ") + ".";
+        else s = U ("Não deu para apontar um plugin: nenhum estava processando o som nessa hora.");
+        avisoQueda = s; ++nQueda;
+    }
     J::String relatorio()
     {
         auto* d = placa.getCurrentAudioDevice(); J::String s; s << "Rack Live " << VERSAO_APP << "  " << J::Time::getCurrentTime().formatted ("%d/%m/%Y %H:%M") << "\n" << J::SystemStats::getDeviceDescription() << "  " << J::SystemStats::getCpuModel() << "  " << J::SystemStats::getOperatingSystemName() << "\n";
         s << "Placa: " << (d ? d->getName() + "  " + J::String (J::roundToInt (d->getCurrentSampleRate())) + " Hz  buffer " + J::String (d->getCurrentBufferSizeSamples()) : J::String ("nenhuma")) << "\n" << J::String::fromUTF8 ("Núcleos: ") << motor.ajudantes + 1 << (motor.dividindo() ? " (dividindo)" : "") << "  CPU " << J::String (placa.getCpuUsage() * 100, 1) << "%  pior bloco " << J::String (J::roundToInt (piorBloco * 100)) << "%\n";
         s << "Falhas da placa: " << falhasTotal() << "  mesa passou do tempo: " << estouros - fal.baseEst << "  Mac atrasou: " << atrasos.load() << "\n"; std::vector<std::pair<int, int>> c (culpados.begin(), culpados.end()); std::sort (c.begin(), c.end(), [] (auto& a, auto& b) { return a.second > b.second; }); for (size_t i = 0; i < std::min<size_t> (8, c.size()); ++i) s << "  " << c[i].second << "x  " << nomeDoPlugin (c[i].first) << "\n";
+        for (auto& q : guarda::lerQuedas (pastaDados(), J::Time::currentTimeMillis(), 604800000)) { J::StringArray n; for (int u : q.uids) n.add (nomeDoPlugin (u)); s << J::String::fromUTF8 ("Fechou sozinho: ") << J::Time (q.quando).formatted ("%d/%m %H:%M:%S") << "  " << q.fase << "  " << q.nome << " " << n.joinIntoString (", ") << " " << q.modulo << "\n"; }
         s << "\n"; for (int i = std::max (0, diario.size() - 60); i < diario.size(); ++i) s << diario[i] << "\n"; return s;
     }
 
@@ -647,7 +673,7 @@ private:
         int soma = 0; paraTodos ([&] (auto& i) { soma = soma * 31 + i->proc->latencia(); });
         if (soma != ultimaLat) { ultimaLat = soma; motor.publicar(); }      // plugin mudou de latencia
         const auto t = J::Time::getMillisecondCounter(); int lidos = 0; paraTodos ([&] (auto& i) { if (lidos < 3 && plug (i)->naHora (t)) { ++lidos; if (plug (i)->lerEstado()) sujo = true; } });      // girou um controle na tela do plugin: guarda sozinho
-        if (sujo) { fotografar(); salvar (false); } lerOcorrencias(); midi.procurar();
+        if (sujo) { fotografar(); salvar (false); } lerOcorrencias(); midi.procurar(); passoGravacao();
         auto* d = placa.getCurrentAudioDevice();
         if ((! ajustandoPlaca || ! certa) && desejada.isNotEmpty() && (d == nullptr || ! d->isPlaying() || ! certa))
             for (auto* t : placa.getAvailableDeviceTypes())                 // a placa voltou? reabre sozinho

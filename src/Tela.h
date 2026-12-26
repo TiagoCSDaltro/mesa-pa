@@ -578,7 +578,7 @@ public:
        #if JUCE_MAC
         Teclas::desligar();
        #endif
-        m.midi.aoReceber = nullptr; m.midi.aprender.reset(); jGrav.deleteAndZero(); jAtalho.deleteAndZero(); jFal.deleteAndZero(); jElo.deleteAndZero(); jIpad.deleteAndZero(); jDest.deleteAndZero(); escondida.reset(); espelho.reset(); folha.reset(); m.aoMudar = nullptr; varre.reset(); jAuto.deleteAndZero(); jPlaca.deleteAndZero(); jBusca.deleteAndZero(); jLat.deleteAndZero(); painel.reset(); janelas.clear(); }
+        m.midi.aoReceber = nullptr; m.midi.aprender.reset(); jGrav.deleteAndZero(); jQueda.deleteAndZero(); jAtalho.deleteAndZero(); jFal.deleteAndZero(); jElo.deleteAndZero(); jIpad.deleteAndZero(); jDest.deleteAndZero(); escondida.reset(); espelho.reset(); folha.reset(); m.aoMudar = nullptr; varre.reset(); jAuto.deleteAndZero(); jPlaca.deleteAndZero(); jBusca.deleteAndZero(); jLat.deleteAndZero(); painel.reset(); janelas.clear(); }
 
     std::vector<FaixaPtr> daPagina (int p) const
     {
@@ -881,6 +881,11 @@ private:
         for (auto& q : m.midi.mapas) { J::String o; const char* an[] { "fader", "MUTE", "solo", "atalho", "pan" }; if (q.alvo == Midi::atalho) o = "Atalho " + J::String (q.id + 1); else if (auto f = m.motor.achar (q.id)) o = U (rotulo (*f).c_str()) + ", " + an[q.alvo]; l.addItem (Midi::texto (q.tipo, q.canal, q.num) + U ("  ›  ") + o, false, false, nullptr); } if (l.getNumItems()) p.addSubMenu ("Controles aprendidos", l); p.addItem ("Esquecer todos os controles", ! m.midi.mapas.empty(), false, [s] { if (s) { s->m.midi.mapas.clear(); s->m.sujo = true; } });
         p.addSeparator(); p.addItem (m.midi.ligado ? (m.midi.nomes().isEmpty() ? U ("Nenhum aparelho MIDI encontrado") : "Aparelhos: " + m.midi.nomes().joinIntoString (", ")) : U ("Para aprender: botão direito no nome da faixa, ou edite um atalho"), false, false, nullptr); if (m.midi.ultima.isNotEmpty()) p.addItem (U ("Última mensagem: ") + m.midi.ultima, false, false, nullptr); p.showMenuAsync (J::PopupMenu::Options().withTargetComponent (bMidi));
     }
+    void mostrarQueda()                               // janela solta: a mesa continua livre para mexer
+    {
+        if (m.avisoQueda.isEmpty()) return; jQueda.deleteAndZero(); J::Component::SafePointer<Tela> s (this); auto c = m.culpado; const bool pode = c && plug (c)->inst && c->ativo; auto fecha = [s] { J::MessageManager::callAsync ([s] { if (s) s->jQueda.deleteAndZero(); }); };
+        jQueda = new JanelaSolta ("O programa fechou sozinho", new PainelQueda (m, pode, fecha, [s, c, fecha] { if (s) { c->ativo = false; s->m.motor.publicar(); s->m.sujo = true; s->textos(); s->avisar (plug (c)->desc.name + U (" ficou inativo. Para voltar: botão direito nele > Ativar de novo."), 6000); } fecha(); }), false);
+    }
     void abrirGravador() { if (jGrav) { jGrav->toFront (true); return; } jGrav = new JanelaSolta ("Gravar e tocar", new PainelGravador (m), false); }
     void menuPagina (int i)
     {
@@ -960,6 +965,7 @@ private:
         if (conta % 3 == 0) for (auto* a : botoes) a->repaint();
         if (some && J::Time::getMillisecondCounter() > some) { some = 0; aviso.setVisible (false); resized(); }
         if (++conta % 10) return;
+        if (m.msgGrav.isNotEmpty()) { avisar (m.msgGrav, 15000); m.msgGrav.clear(); }
         verEnvio(); if (m.naoGravou && ! avisouDisco) { avisouDisco = true; avisar (U ("NÃO estou conseguindo gravar a sessão no disco. Confira o espaço livre.")); } else if (! m.naoGravou) avisouDisco = false; if (! m.midi.aprender && aprendia) { aprendia = false; m.sujo = true; avisar (U ("Aprendido: ") + m.midi.ultima + ".", 4000); } else if (m.midi.aprender) aprendia = true; if (m.gravador.gravando() != gravava) { gravava = ! gravava; bGrav.setColour (J::TextButton::buttonColourId, gravava ? Cor::verm : Cor::campo); }
         verAtualizacao(); if (conta == 150 && isShowing()) atual.procurar (false);
         for (auto& f : m.todas()) for (auto& i : f->inserts) { if (! i->falhou) avisados.erase (i.get()); else if (avisados.insert (i.get()).second) { avisar (plug (i)->desc.name + U (" falhou em ") + U (rotulo (*f).c_str()) + U (" e foi isolado. O som continua sem ele.")); textos(); } }
@@ -971,7 +977,7 @@ private:
         const J::Colour bom (0xff5ff0b8), at (0xffffc857), mau (0xffff6a5c), c[6] { ok ? bom : mau, bom, bom, bom, cpuVis > 80 ? mau : cpuVis > 60 ? at : bom, fa ? at : bom };
         for (int i = 0; i < 6; ++i) if (n[i] != txtVisor[i] || c[i] != corVisor[i] || (i == 4 && std::abs (antes - cpuVis) > .2f)) { txtVisor[i] = n[i]; corVisor[i] = c[i]; repaint (visor[i]); }
     }
-    Mesa& m; J::TextButton bPlug { "Buscar plugins" }, bPlaca { "Placa de som" }, bSalvar { "Salvar" }, bAbrir { U ("Sessão") }, bAuto { "AutoTrim" }, bTema { "Tema" }, bAtual { "Atualizar" }, bIpad { "iPad e celular" }, bMais { "+" }, bDes { U ("↶") }, bRef { U ("↷") }, bFad { "Faders: volume" }, bNuc { U ("Núcleos") }, bMidi { "MIDI" }, bGrav { "Gravar e tocar" }; int destinoFader = -1; J::Component::SafePointer<JanelaSolta> jGrav; BotaoSolo bSolo { "SOLO" }; Atualizador atual; int faseVista = 0;
+    Mesa& m; J::TextButton bPlug { "Buscar plugins" }, bPlaca { "Placa de som" }, bSalvar { "Salvar" }, bAbrir { U ("Sessão") }, bAuto { "AutoTrim" }, bTema { "Tema" }, bAtual { "Atualizar" }, bIpad { "iPad e celular" }, bMais { "+" }, bDes { U ("↶") }, bRef { U ("↷") }, bFad { "Faders: volume" }, bNuc { U ("Núcleos") }, bMidi { "MIDI" }, bGrav { "Gravar e tocar" }; int destinoFader = -1; J::Component::SafePointer<JanelaSolta> jGrav, jQueda; BotaoSolo bSolo { "SOLO" }; Atualizador atual; int faseVista = 0;
     J::Component::SafePointer<JanelaSolta> jAuto, jPlaca, jBusca, jLat; BotaoMais mais; std::set<const Insert*> avisados; J::OwnedArray<Aba> botoes;
     J::Label aviso; J::Rectangle<int> visor[6]; J::String txtVisor[6]; J::Colour corVisor[6]; float cpuVis = 0, cpuPico = 0; J::Viewport vista; J::Component pista; std::vector<std::unique_ptr<FaixaUI>> cartoes; std::unique_ptr<FaixaUI> mestre; std::unique_ptr<PainelCanal> painel; int canal = -1; std::map<int, std::weak_ptr<Insert>> ultimos; BarraLado lado { m }; MudosDca mudos { m }; J::Component::SafePointer<JanelaSolta> jFal, jElo, jIpad, jDest; std::function<JanelaSolta*()> abrirIpad; std::unique_ptr<JanelaPlugin> escondida, espelho; std::function<void()> aposNiveis; int modo = 0, ultimoCanal = -1; std::unique_ptr<J::Component> folha; J::Rectangle<int> areaAjustes; std::function<void (Tecla)> capturando; J::Component::SafePointer<JanelaSolta> jAtalho;
     struct Arrasto { int id = -1, de = 0; J::Point<int> p; J::uint32 t = 0; int aba = -1; } arr; std::unique_ptr<FaixaUI> emMao; bool emMaoAqui = false; int passoX = 80;

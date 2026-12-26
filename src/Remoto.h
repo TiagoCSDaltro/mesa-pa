@@ -4,7 +4,7 @@
 #include "Tela.h"
 struct Remoto : J::AsyncUpdater
 {
-    Mesa& m; Tela& t; Rede rede; bool ligado = false; int porta = 8090; J::String senha, chave, erro; std::map<int, std::vector<int>> vendo; std::map<int, int> vez; std::map<int, std::array<float, 2>> pico; std::map<int, J::String> ant; J::String mesa, geral; int conta = 0;
+    Mesa& m; Tela& t; Rede rede; bool ligado = false; int porta = 8090; J::String senha, chave, erro; std::map<int, std::vector<int>> vendo; std::map<int, int> vez; std::map<int, std::array<float, 2>> pico; std::map<int, J::String> ant; J::String mesa, geral; int conta = 0; const J::uint32 nasceu = J::Time::getMillisecondCounter();
     struct Aberto { bool espelho = false, pronto = true; J::uint32 tQuadro = 0, tToque = 0; J::int64 soma = 0; int destino = -1; J::String bas, ext; std::map<int, J::String> evs; int faixa = -1, uid = 0; J::String rack, rota, cpu; std::vector<std::pair<int, float>> ps; }; std::map<int, Aberto> abertos;      // o canal e o plugin que cada aparelho esta vendo
     std::map<J::String, J::PluginDescription> porId; std::map<J::String, J::String> fotos;
     std::map<J::String, std::set<int>> favs; static J::File arqFavs() { return pastaDados().getChildFile ("principais.xml"); }                                        // controles marcados com estrela, por plugin
@@ -28,7 +28,7 @@ struct Remoto : J::AsyncUpdater
         while (rede.pegar (p))
         {
             auto& d = p.dados; const auto o = d["c"].toString(); const int i = d["i"].isInt() ? (int) d["i"] : -1; const double v = (double) d["v"]; auto f = m.motor.achar (i); if (f && f->oculta) f = nullptr;
-            if (o == "novo") { rede.mandar (p.cliente, contarMesa()); rede.mandar (p.cliente, contarGeral()); rede.mandar (p.cliente, "{\"t\":\"v\",\"f\":{" + juntar (true) + "}}"); }
+            if (o == "novo") { if (m.avisoQueda.isNotEmpty() && J::Time::getMillisecondCounter() - nasceu < 600000) rede.mandar (p.cliente, "{\"t\":\"queda\",\"k\":" + J::JSON::toString (J::var (J::String (nasceu) + J::String (m.nQueda))) + ",\"a\":" + J::JSON::toString (J::var (m.tituloQueda)) + ",\"m\":" + J::JSON::toString (J::var (m.avisoQueda)) + "}"); rede.mandar (p.cliente, contarMesa()); rede.mandar (p.cliente, contarGeral()); rede.mandar (p.cliente, "{\"t\":\"v\",\"f\":{" + juntar (true) + "}}"); }
             else if (o == "ver") { auto& l = vendo[p.cliente]; l.clear(); if (auto* a = d["ids"].getArray()) for (auto& x : *a) if (l.size() < 80) l.push_back ((int) x); vez[p.cliente] = (int) d["k"]; }
             else if (o == "fader" && f && std::isfinite (v)) { f->fader = ganho (faderParaDb (J::jlimit (0.0, 1.0, v))); m.sujo = true; mexidas.insert (i); }
             else if (o == "mudo" && f) { f->mudo = (bool) d["v"]; m.sujo = true; tudo = true; }

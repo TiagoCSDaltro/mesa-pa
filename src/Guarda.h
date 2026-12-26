@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 #include "Motor.h"
 #include <csignal>
+#include <dlfcn.h>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <set>
@@ -41,14 +42,19 @@ struct Abrindo
     J::File f; Abrindo (const J::File& d, int uid, const J::String& nome) : f (arqAbrindo (d)) { f.replaceWithText (J::String (uid) + "\n" + nome); } ~Abrindo() { f.deleteFile(); }
 };
 
-struct Queda { J::int64 quando = 0; J::String fase, nome; std::set<int> uids; };      // fase: abrindo, tocando, travou, outra
-inline std::vector<Queda> lerQuedas (const J::File& d, J::int64 agora = J::Time::currentTimeMillis())      // so as dos ultimos 10 minutos
+struct Queda { J::int64 quando = 0; J::String fase, nome, modulo; std::set<int> uids; };      // fase: abrindo, tocando, travou, outra
+inline std::vector<Queda> lerQuedas (const J::File& d, J::int64 agora = J::Time::currentTimeMillis(), J::int64 janela = 600000)      // so as dos ultimos 10 minutos
 {
-    std::vector<Queda> v; if (auto x = J::parseXML (arqQuedas (d))) for (auto* e : x->getChildIterator()) { Queda q; q.quando = e->getStringAttribute ("t").getLargeIntValue(); q.fase = e->getStringAttribute ("fase"); q.nome = e->getStringAttribute ("nome"); for (auto& s : J::StringArray::fromTokens (e->getStringAttribute ("uids"), false)) if (s.getIntValue() > 0) q.uids.insert (s.getIntValue()); if (agora - q.quando < 600000) v.push_back (q); } return v;
+    std::vector<Queda> v; if (auto x = J::parseXML (arqQuedas (d))) for (auto* e : x->getChildIterator()) { Queda q; q.quando = e->getStringAttribute ("t").getLargeIntValue(); q.fase = e->getStringAttribute ("fase"); q.nome = e->getStringAttribute ("nome"); q.modulo = e->getStringAttribute ("modulo"); for (auto& s : J::StringArray::fromTokens (e->getStringAttribute ("uids"), false)) if (s.getIntValue() > 0) q.uids.insert (s.getIntValue()); if (agora - q.quando < janela) v.push_back (q); } return v;
 }
 inline void guardarQueda (const J::File& d, const Queda& q)
 {
-    auto v = lerQuedas (d, q.quando); v.push_back (q); J::XmlElement x ("QUEDAS"); for (auto& o : v) { auto* e = x.createNewChildElement ("QUEDA"); e->setAttribute ("t", J::String (o.quando)); e->setAttribute ("fase", o.fase); e->setAttribute ("nome", o.nome); J::StringArray s; for (int u : o.uids) s.add (J::String (u)); e->setAttribute ("uids", s.joinIntoString (" ")); } x.writeTo (arqQuedas (d));
+    auto v = lerQuedas (d, q.quando); v.push_back (q); J::XmlElement x ("QUEDAS"); for (auto& o : v) { auto* e = x.createNewChildElement ("QUEDA"); e->setAttribute ("t", J::String (o.quando)); e->setAttribute ("fase", o.fase); e->setAttribute ("nome", o.nome); if (o.modulo.isNotEmpty()) e->setAttribute ("modulo", o.modulo); J::StringArray s; for (int u : o.uids) s.add (J::String (u)); e->setAttribute ("uids", s.joinIntoString (" ")); } x.writeTo (arqQuedas (d));
+}
+// Dono do codigo que caiu: o primeiro arquivo de plugin na pilha. Pega tambem quem cai na tela, fora do processamento do som.
+inline J::String moduloDaPilha (const J::String& t)
+{
+    for (auto& l : J::StringArray::fromLines (t)) { if (l.contains ("/System/")) continue; for (auto* e : { ".component/", ".vst3/", ".vst/" }) if (const int k = l.indexOf (e); k > 0) return l.substring (0, k).fromLastOccurrenceOf ("/", false, false); } return {};
 }
 // Quem fica de fora na volta: caiu ao abrir ou travou = na hora; estava tocando quando caiu = na segunda vez (pode ter sido coincidencia).
 inline std::set<int> suspeitos (const std::vector<Queda>& v) { std::set<int> s; std::map<int, int> n; for (auto& q : v) for (int u : q.uids) { if (q.fase == "abrindo" || q.fase == "travou") s.insert (u); else if (++n[u] >= 2) s.insert (u); } return s; }
@@ -56,7 +62,7 @@ inline bool modoSeguro (const std::vector<Queda>& v) { return (int) v.size() >= 
 
 // Queda: grava onde foi e sai na hora, sem esperar o relatorio do sistema. O vigia reabre em seguida.
 inline int fdQueda = -1; inline char pilhaQueda[65536];
-inline void aoCair (int s) { if (fdQueda >= 0) { const char* m = s == SIGSEGV ? "SIGSEGV\n" : s == SIGABRT ? "SIGABRT\n" : s == SIGBUS ? "SIGBUS\n" : "SINAL\n"; if (::write (fdQueda, m, std::strlen (m)) < 0) {} void* p[48]; const int n = ::backtrace (p, 48); ::backtrace_symbols_fd (p, n, fdQueda); } ::_exit (128 + s); }
+inline void aoCair (int s) { if (fdQueda >= 0) { const char* m = s == SIGSEGV ? "SIGSEGV\n" : s == SIGABRT ? "SIGABRT\n" : s == SIGBUS ? "SIGBUS\n" : "SINAL\n"; if (::write (fdQueda, m, std::strlen (m)) < 0) {} void* p[48]; const int n = ::backtrace (p, 48); for (int i = 0; i < n; ++i) { Dl_info d; if (::dladdr (p[i], &d) != 0 && d.dli_fname) { if (::write (fdQueda, d.dli_fname, std::strlen (d.dli_fname)) < 0 || ::write (fdQueda, "\n", 1) < 0) break; } } ::backtrace_symbols_fd (p, n, fdQueda); } ::_exit (128 + s); }
 inline void ligarAviso (const J::File& d)
 {
     auto f = d.getChildFile ("ultima-queda.txt"); if (f.getSize() > 0) f.copyFileTo (d.getChildFile ("queda-anterior.txt")); fdQueda = ::open (f.getFullPathName().toRawUTF8(), O_WRONLY | O_CREAT | O_TRUNC, 0600); void* p[2]; ::backtrace (p, 2);
@@ -82,6 +88,7 @@ inline int vigiar (const J::File& d, int pid)
     }
     if (! marca.existsAsFile()) { arqVivo (d, pid).deleteFile(); return 0; }
     q.quando = J::Time::currentTimeMillis(); auto ab = arqAbrindo (d); if (travou) q.fase = "travou"; else if (ab.existsAsFile()) { q.fase = "abrindo"; auto l = J::StringArray::fromLines (ab.loadFileAsString()); q.nome = l[1]; if (l[0].getIntValue() > 0) q.uids = { l[0].getIntValue() }; } else { q.uids = quem(); q.fase = q.uids.empty() ? "outra" : "tocando"; }
+    if (auto f = d.getChildFile ("ultima-queda.txt"); ! travou && f.getSize() > 0 && q.quando - f.getLastModificationTime().toMilliseconds() < 30000) q.modulo = moduloDaPilha (f.loadFileAsString());
     guardarQueda (d, q); ab.deleteFile(); marca.deleteFile(); mp.fechar(); arqVivo (d, pid).deleteFile(); return (int) lerQuedas (d).size();
 }
 }

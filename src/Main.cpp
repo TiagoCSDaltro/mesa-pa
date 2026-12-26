@@ -39,10 +39,12 @@ struct App : J::JUCEApplication
         const int quedas = a.size() >= 2 && a[0] == "--recuperado" ? a[1].getIntValue() : 0; const bool teste = a.contains ("--teste") || a.contains ("--teste-mac");
         if (! teste)      // o vigia comeca antes dos plugins: se um deles derrubar a mesa ao abrir, ela volta sem ele
         {
-            guarda::comecar (pastaDados()); if (! quedas) guarda::arqQuedas (pastaDados()).deleteFile(); pastaDados().getChildFile ("abrindo").create();
+            guarda::comecar (pastaDados());  pastaDados().getChildFile ("abrindo").create();
             J::ChildProcess v; v.start (J::StringArray { executavel().getFullPathName(), "--vigia", J::String (getpid()) }, 0);
         }
-        mesa = std::make_unique<Mesa>(); mesa->recuperando = quedas > 0; mesa->modoSeguro = quedas > 0 && guarda::modoSeguro (guarda::lerQuedas (pastaDados()));
+        mesa = std::make_unique<Mesa>(); mesa->recuperando = quedas > 0; mesa->retomar = quedas > 0 && Mesa::arqGravando().existsAsFile(); if (! quedas && ! teste) Mesa::arqGravando().deleteFile(); mesa->modoSeguro = quedas > 0 && guarda::modoSeguro (guarda::lerQuedas (pastaDados()));
+        // Conta a queda uma vez so, tenha a mesa voltado sozinha ou aberta na mao depois.
+        std::unique_ptr<guarda::Queda> queda; if (! teste) { auto visto = pastaDados().getChildFile ("queda-avisada.txt"); auto v = guarda::lerQuedas (pastaDados(), J::Time::currentTimeMillis(), 7 * 86400000ll); if (! v.empty() && v.back().quando > visto.loadFileAsString().getLargeIntValue()) { queda = std::make_unique<guarda::Queda> (v.back()); visto.replaceWithText (J::String (v.back().quando)); } }
         J::StringArray faltam; if (teste) { if (mesa->arquivo.existsAsFile()) faltam = mesa->abrir (mesa->arquivo); } else faltam = mesa->abrirSegura();
        #if JUCE_MAC
         if (a.contains ("--teste-mac")) { codigo = testarMac (*mesa); setApplicationReturnValue (codigo); quit(); return; }
@@ -58,6 +60,7 @@ struct App : J::JUCEApplication
         if (J::SystemStats::getEnvironmentVariable ("MESA_PLACA_FALSA", {}).isNotEmpty()) mesa->placa.addAudioDeviceType (std::make_unique<TipoFalso> (pastaDados().getChildFile ("placa-ligada")));
         mesa->abrirPlaca();
        #endif
+        if (queda) { mesa->contarQueda (*queda); tela->mostrarQueda(); }
         pastaDados().getChildFile ("abrindo").deleteFile(); pastaDados().getChildFile ("abriu-ok").create(); auto voltou = pastaDados().getChildFile ("voltou-versao");
         if (voltou.existsAsFile()) { voltou.deleteFile(); tela->avisar (U ("A versão nova não abriu neste Mac. Voltei para a anterior, com sua sessão intacta.")); }
         else if (mesa->modoSeguro) tela->avisar (U ("MODO SEGURO: o programa caiu várias vezes seguidas e abriu sem plugins para o som continuar. Os ajustes estão guardados."));
@@ -71,7 +74,7 @@ struct App : J::JUCEApplication
     {
         if (janela) if (auto* q = dynamic_cast<Tela*> (janela->getContentComponent())) { q->aposNiveis = nullptr; q->abrirIpad = nullptr; q->jIpad.deleteAndZero(); } remoto.reset();
         if (mesa && ! mesa->modoSeguro && janela) mesa->salvar (true);
-        const bool foiAberto = janela != nullptr; guarda::acabar (pastaDados()); janela.reset(); mesa.reset(); J::LookAndFeel::setDefaultLookAndFeel (nullptr); visual.reset(); unica.reset();
+        const bool foiAberto = janela != nullptr; if (foiAberto) Mesa::arqGravando().deleteFile(); guarda::acabar (pastaDados()); janela.reset(); mesa.reset(); J::LookAndFeel::setDefaultLookAndFeel (nullptr); visual.reset(); unica.reset();
         if (foiAberto) Atualizador::acertarNome();
     }
 
@@ -303,6 +306,15 @@ int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Rack Live" --t
             auto gp = std::make_unique<Gravador>(); auto& g = *gp; auto pasta = pastaDados().getChildFile ("grav"); pasta.deleteRecursively(); g.taxa (48000); ok (g.gravar (pasta, { { 0, "Bumbo" }, { 4, "Voz/1" } }, true).isEmpty() && g.gravando(), "comeca a gravar"); std::vector<float> a1 (64), a2 (64), z1 (64); const float* e[8]; J::int64 k = 0; const int nb = 6000;
             for (int b = 0; b < nb; ++b) { for (int i = 0; i < 64; ++i, ++k) { a1[(size_t) i] = (float) (k % 1000) / 2000.f; a2[(size_t) i] = -(float) (k % 700) / 1400.f; } for (auto& q : e) q = z1.data(); e[0] = a1.data(); e[4] = a2.data(); g.antes (e, 8, 64); g.depois (a2.data(), a1.data(), 64); if (b % 200 == 0) J::Thread::sleep (5); } g.parar(); auto fs = pasta.findChildFiles (J::File::findFiles, false, "*.wav"); ok (fs.size() == 4 && g.perdidos() == 0 && ! g.discoFalhou(), "4 arquivos, sem perder nada");
             ok (g.tocar (pasta, false).isEmpty() && std::abs (g.duracao() - nb * 64 / 48000.0) < .01, "abre a gravacao"); int maus = 0; k = 0; for (int b = 0; b < nb; ++b) { for (auto& q : e) q = z1.data(); g.antes (e, 8, 64); for (int i = 0; i < 64; ++i, ++k) maus += std::abs (e[0][i] - (float) (k % 1000) / 2000.f) > 1e-5f || std::abs (e[4][i] + (float) (k % 700) / 1400.f) > 1e-5f || e[1] != z1.data(); if (b % 50 == 0) J::Thread::sleep (3); } ok (maus == 0, "toca de volta identico, na entrada certa"); J::Thread::sleep (100); ok (g.terminou(), "avisa quando acaba"); g.pararToque(); for (auto& q : e) q = a1.data(); g.antes (e, 8, 64); ok (e[0] == a1.data(), "parou: a entrada da placa volta"); ok (g.tocar (pastaDados(), false).isNotEmpty(), "pasta sem gravacao e recusada");
+        }
+        if (J::SystemStats::getEnvironmentVariable ("LONGO", {}).isNotEmpty())      // 3 horas de gravacao, em ritmo acelerado
+        {
+            auto gp = std::make_unique<Gravador>(); auto& g = *gp; auto pasta = pastaDados().getChildFile ("culto"); g.taxa (48000); g.gravar (pasta, { { 0, "Voz" } }, false); std::vector<float> a1 (64); const float* e[2] { a1.data(), a1.data() }; const J::int64 nb = 3 * 3600 * 750ll; for (J::int64 b = 0; b < nb; ++b) { a1[0] = (float) (b % 1000) / 2000.f; g.antes (e, 1, 64); if (b % 2000 == 0) while (g.segundos() * 750 < (double) b - 4000) J::Thread::sleep (2); } g.parar(); J::WavAudioFormat w; std::unique_ptr<J::AudioFormatReader> r (w.createReaderFor (pasta.findChildFiles (J::File::findFiles, false, "*.wav")[0].createInputStream().release(), true)); J::AudioBuffer<float> z (1, 64); r->read (&z, 0, 64, (nb - 1) * 64, true, false); printf ("       %lld amostras, %d perdidos\n", (long long) r->lengthInSamples, g.perdidos()); ok (r->lengthInSamples == nb * 64 && g.perdidos() == 0 && std::abs (z.getSample (0, 0) - (float) ((nb - 1) % 1000) / 2000.f) < 1e-5f, "3 horas gravadas sem perder uma amostra"); r.reset(); pasta.deleteRecursively();
+        }
+        {   // mensagem de quem derrubou
+            const auto nome = plug (ac (1)->inserts[0])->desc.name; guarda::Queda q; q.quando = 1000; q.fase = "tocando"; q.uids = { ac (1)->inserts[0]->uid }; m.contarQueda (q); ok (m.tituloQueda.contains (nome) && m.tituloQueda.contains ("Bumbo") && m.culpado == ac (1)->inserts[0], "queda tocando: diz o plugin e o canal"); printf ("       %s | %s\n", m.tituloQueda.toRawUTF8(), m.avisoQueda.toRawUTF8());
+            { Tela t (m); t.setSize (1440, 880); t.addToDesktop (0); t.setTopLeftPosition (0, 0); t.setVisible (true); t.mostrarQueda(); J::MessageManager::getInstance()->runDispatchLoopUntil (500); if (J::SystemStats::getEnvironmentVariable ("FOTO", {}).isNotEmpty()) { J::ChildProcess p; p.start ("import -window root /tmp/f_queda.png"); p.waitForProcessToFinish (5000); } }
+            q.uids.insert (ac (2)->inserts[0]->uid); m.contarQueda (q); ok (! m.culpado && m.avisoQueda.contains ("Bumbo") && m.avisoQueda.contains ("Voz"), "dois nucleos: diz os dois"); q.uids.clear(); q.modulo = guarda::moduloDaPilha ("/Applications/Rack Live.app/Contents/MacOS/Rack Live\n/System/Library/Components/CoreAudio.component/Contents/MacOS/CoreAudio\n/Library/Audio/Plug-Ins/Components/WaveShell1-AU 17.0.component/Contents/MacOS/WaveShell\n"); m.contarQueda (q); ok (q.modulo == "WaveShell1-AU 17.0" && m.tituloQueda.contains ("WaveShell"), "caiu na tela do plugin: acha pelo arquivo"); q.modulo = {}; m.contarQueda (q); ok (m.avisoQueda.contains (U ("Não deu")), "sem pista, diz que nao sabe");
         }
         ok (Mesa::copias().size() >= 1, "copia datada da sessao"); consoleParaSeguro (m, d);
     }
