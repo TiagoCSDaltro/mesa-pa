@@ -40,6 +40,8 @@ struct App : J::JUCEApplication
         if (! teste)      // o vigia comeca antes dos plugins: se um deles derrubar a mesa ao abrir, ela volta sem ele
         {
             guarda::comecar (pastaDados());  pastaDados().getChildFile ("abrindo").create();
+            // Sessao pesada passa de 30 s abrindo: avisa o atualizador (o antigo desiste em 40 s) que o programa esta vivo. Se um plugin cair, o vigia cuida.
+            J::Thread::launch ([d = pastaDados()] { J::Thread::sleep (30000); if (d.getChildFile ("abrindo").existsAsFile()) d.getChildFile ("abriu-ok").create(); });
             J::ChildProcess v; v.start (J::StringArray { executavel().getFullPathName(), "--vigia", J::String (getpid()) }, 0);
         }
         mesa = std::make_unique<Mesa>(); mesa->recuperando = quedas > 0; mesa->retomar = quedas > 0 && Mesa::arqGravando().existsAsFile(); if (! quedas && ! teste) Mesa::arqGravando().deleteFile(); mesa->modoSeguro = quedas > 0 && guarda::modoSeguro (guarda::lerQuedas (pastaDados()));
