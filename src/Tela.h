@@ -34,6 +34,8 @@ struct Visu : J::LookAndFeel_V4
         setColour (J::AlertWindow::backgroundColourId, Cor::cartao); setColour (J::AlertWindow::textColourId, Cor::texto); setColour (J::TextEditor::backgroundColourId, Cor::campo); setColour (J::TextEditor::textColourId, Cor::texto);
         setColour (J::ToggleButton::textColourId, Cor::texto); setColour (J::ToggleButton::tickColourId, Cor::texto);
     }
+    void drawButtonText (J::Graphics& g, J::TextButton& b, bool s, bool x) override      // botao estreito: texto inteiro, sem reticencias
+    { if (b.getWidth() >= 46) { LookAndFeel_V4::drawButtonText (g, b, s, x); return; } g.setColour (b.findColour (b.getToggleState() ? J::TextButton::textColourOnId : J::TextButton::textColourOffId).withMultipliedAlpha (b.isEnabled() ? 1.f : .5f)); g.setFont (J::FontOptions (11.5f)); g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (2, 1), J::Justification::centred, 1, .8f); }
     void drawButtonBackground (J::Graphics& g, J::Button& b, const J::Colour& c0, bool sobre, bool baixo) override
     {
         auto r = b.getLocalBounds().toFloat().reduced (.5f); auto c = ! b.isEnabled() ? c0.withMultipliedAlpha (.5f) : baixo ? c0.darker (.2f) : sobre ? c0.brighter (.12f) : c0; const bool cheio = c0 != Cor::campo;
@@ -429,14 +431,19 @@ struct CampoNome : J::TextEditor                     // nome escrito na propria 
     void focusLost (FocusChangeType t2) override { TextEditor::focusLost (t2); acabar (0); }
 };
 
+struct BotaoSolo : J::TextButton                     // botao direito abre a escolha de onde o solo sai
+{
+    std::function<void()> menu; explicit BotaoSolo (const J::String& s) : J::TextButton (s) { setColour (buttonOnColourId, J::Colour (0xfff2c230)); setColour (textColourOnId, J::Colours::black); }
+    void mouseDown (const J::MouseEvent& e) override { if (! e.mods.isPopupMenu()) J::TextButton::mouseDown (e); } void mouseUp (const J::MouseEvent& e) override { if (e.mods.isPopupMenu()) { if (menu) menu(); } else J::TextButton::mouseUp (e); }
+};
 struct FaixaUI : J::Component
 {
-    Mesa& m; FaixaPtr f; Tela& tela; J::Slider trim, pan, fader; J::TextButton ent, sai, mudo { "MUTE" }, alvo, fase { U ("Ø") }, bdca { "DCA" }; J::OwnedArray<EnvioUI> envs; bool linha = false; int luz = 0, luzAntes = -1; Regua mE, mS; BotaoInsert ins[kInserts]; J::Label valor; J::Rectangle<int> cab, caixa, rot;
+    Mesa& m; FaixaPtr f; Tela& tela; J::Slider trim, pan, fader; J::TextButton ent, sai, mudo { "MUTE" }, alvo, fase { U ("Ø") }, bdca { "DCA" }; BotaoSolo solo { "S" }; J::OwnedArray<EnvioUI> envs; bool linha = false; int luz = 0, luzAntes = -1; Regua mE, mS; BotaoInsert ins[kInserts]; J::Label valor; J::Rectangle<int> cab, caixa, rot;
     FaixaUI (Mesa&, FaixaPtr, Tela&);
     J::Colour cor() const { return m.cor (f->id); }
     bool e (Tipo t) const { return f->tipo == t; }
     static std::array<J::Rectangle<int>, 5> colunas (int w) { std::array<J::Rectangle<int>, 5> c; const int l[] { 130, 100, 130, std::max (200, w - 130 - 100 - 130 - 130 - 40), 130 }; int x = 6; for (int i = 0; i < 5; ++i) { c[(size_t) i] = { x, 0, l[i], 40 }; x += l[i] + 7; } return c; }
-    void porEmLinha() { linha = true; for (J::Component* c : { (J::Component*) &trim, (J::Component*) &pan, (J::Component*) &fader, (J::Component*) &mudo, (J::Component*) &valor, (J::Component*) &mE, (J::Component*) &mS, (J::Component*) &alvo, (J::Component*) &fase }) c->setVisible (false); for (auto& i : ins) i.setVisible (false); }
+    void porEmLinha() { linha = true; for (J::Component* c : { (J::Component*) &trim, (J::Component*) &pan, (J::Component*) &fader, (J::Component*) &mudo, (J::Component*) &solo, (J::Component*) &valor, (J::Component*) &mE, (J::Component*) &mS, (J::Component*) &alvo, (J::Component*) &fase }) c->setVisible (false); for (auto& i : ins) i.setVisible (false); }
     void valores(); std::unique_ptr<CampoNome> campo; int cliques = 0; void editarNome(); void mouseDoubleClick (const J::MouseEvent& ev) override { if (cab.contains (ev.getPosition())) { ++cliques; editarNome(); } }
     void textos(); void medir(); void resized() override; void paint (J::Graphics&) override; void paintOverChildren (J::Graphics&) override; void mouseUp (const J::MouseEvent&) override; void mouseDrag (const J::MouseEvent&) override; void mouseMove (const J::MouseEvent& ev) override { setMouseCursor (cab.contains (ev.getPosition()) ? J::MouseCursor::PointingHandCursor : J::MouseCursor::NormalCursor); } bool levando = false;
     void menuNome(); void menuAlvo(); void menuEntrada(); void menuSaida(); void menuDca(); void menuInsert (int); void menuPlugins();
@@ -534,6 +541,7 @@ public:
     Tela (Mesa& x) : m (x)
     {
         for (auto* b : { &bPlug, &bPlaca, &bSalvar, &bAbrir, &bAuto, &bTema, &bAtual, &bMais }) addAndMakeVisible (b);
+        addAndMakeVisible (bSolo); bSolo.setTooltip (U ("Tira todos os solos. Botão direito: onde o solo sai")); bSolo.onClick = [this] { m.motor.limparSolo(); verSolo(); textos(); }; bSolo.menu = [this] { menuSolo(); };
         vista.setViewedComponent (&pista, false); vista.setScrollBarsShown (false, true); vista.setScrollBarThickness (12); addAndMakeVisible (vista);
         addAndMakeVisible (aviso);
         aviso.setColour (J::Label::backgroundColourId, J::Colour (0xfffbe6b3)); aviso.setColour (J::Label::textColourId, J::Colour (0xff222b36)); aviso.setVisible (false); aviso.addMouseListener (this, false);
@@ -612,6 +620,15 @@ public:
             case Atalho::tom: if (! m.aplicarTom (a) && m.tomNaoFoi.empty()) avisar (U ("Nenhum afinador na mesa para mudar o tom."), 3000); break;
             default: editarAtalho (i);
         }
+    }
+    void solar (const FaixaPtr& f, bool sozinho) { const bool on = ! f->solo || (sozinho && [&] { for (auto& o : m.todas()) if (o != f && o->solo) return true; return false; }()); if (sozinho) m.motor.limparSolo(); f->solo = on; m.motor.refazerSolo(); verSolo(); textos(); }
+    void verSolo() { const bool s = m.motor.temSolo(), a = s && (J::Time::getMillisecondCounter() / 400 % 2 == 0); if (bSolo.getToggleState() != a) bSolo.setToggleState (a, J::dontSendNotification); const J::String n = ! s ? "SOLO" : m.motor.soloNoFone() ? "FONE" : "SOLO"; if (bSolo.getButtonText() != n) bSolo.setButtonText (n); }
+    void menuSolo()
+    {
+        J::PopupMenu p; J::Component::SafePointer<Tela> s (this); auto poe = [s] (int v) { if (! s) return; s->m.motor.limparSolo(); s->m.motor.foneFis = v; s->m.motor.refazerSolo(); s->m.sujo = true; s->verSolo(); s->textos(); }; const int fo = m.motor.foneFis; J::StringArray n; if (auto* d = m.placa.getCurrentAudioDevice()) n = d->getOutputChannelNames(); const int q = n.size() ? n.size() : 64;
+        p.addSectionHeader ("O solo sai"); p.addItem ("No P.A.: as outras faixas calam", true, ! m.motor.soloNoFone(), [poe] { poe (-1); }); J::PopupMenu f; std::set<int> usadas; for (auto& x : m.todas()) if (x->tipo == Tipo::master || x->tipo == Tipo::matriz) usadas.insert (x->saidaFis);
+        for (int i = 0; i + 1 < q; i += 2) { const bool u = usadas.count (i) > 0; f.addItem (J::String (i + 1) + " / " + J::String (i + 2) + (n[i].isNotEmpty() ? "   " + n[i] : J::String()) + (u ? U ("   (já em uso)") : J::String()), ! u, fo == i, [poe, i] { poe (i); }); }
+        p.addSubMenu (U ("No fone, sem mexer no P.A.: escolher saída"), f, true, nullptr, m.motor.soloNoFone()); p.addSeparator(); p.addItem ("Tirar todos os solos", m.motor.temSolo(), false, [s] { if (s) s->bSolo.onClick(); }); p.showMenuAsync (J::PopupMenu::Options());
     }
     void escolherElo (std::shared_ptr<Insert> i)
     {
@@ -749,7 +766,7 @@ public:
     void verLatencia() { if (jLat) { jLat->toFront (true); return; } J::Component::SafePointer<Tela> s (this); jLat = new JanelaSolta (U ("De onde vem a latência"), new PainelLatencia (m, [s] (int id) { if (s) s->abrirCanal (id); }), true); }
     void resized() override
     {
-        auto r = getLocalBounds(); auto t = r.removeFromTop (56).reduced (8, 12); t.removeFromLeft (128); { auto v = t.withY (6).withHeight (44); const int l[] { 0, 62, 54, 92, 128, 52 }; for (int i = 5; i > 0; --i) { visor[i] = v.removeFromRight (l[i]); v.removeFromRight (4); } visor[0] = v.removeFromRight (std::min (200, std::max (0, v.getWidth() - 610))); t.setRight (v.getRight()); mudos.setBounds (v.withTrimmedLeft (246).withWidth (std::min (380, std::max (0, v.getWidth() - 254)))); }
+        auto r = getLocalBounds(); auto t = r.removeFromTop (56).reduced (8, 12); t.removeFromLeft (128); { auto v = t.withY (6).withHeight (44); const int l[] { 0, 62, 54, 92, 128, 52 }; for (int i = 5; i > 0; --i) { visor[i] = v.removeFromRight (l[i]); v.removeFromRight (4); } visor[0] = v.removeFromRight (std::min (200, std::max (0, v.getWidth() - 672))); t.setRight (v.getRight()); auto q = v.withTrimmedLeft (246).withWidth (std::min (442, std::max (0, v.getWidth() - 254))); bSolo.setBounds (q.removeFromRight (56).withTrimmedTop (13)); q.removeFromRight (6); mudos.setBounds (q); }
         for (auto [b, w] : { std::pair<J::Component*, int> { &bAbrir, 74 }, { &bSalvar, 66 }, { &bAuto, 82 } }) { b->setBounds (t.removeFromLeft (w)); t.removeFromLeft (6); }
         if (aviso.isVisible()) aviso.setBounds (r.removeFromTop (30)); r.reduce (8, 8); lado.setBounds (r.removeFromLeft (124)); r.removeFromLeft (8);
         auto b = r.removeFromBottom (48); bMais.setBounds (b.removeFromRight (40).reduced (1, 1)); b.removeFromRight (4); const int q = std::max (1, botoes.size()); const float w = (float) (b.getWidth() - 14) / (float) q;
@@ -851,7 +868,7 @@ private:
     {
         passoArrasto(); m.lerNiveis(); { const auto t = J::Time::getMillisecondCounter(); m.passoTom (t); if (conta % 2 == 0) m.passoElos (t); }
         if (! m.tomNaoFoi.empty()) { J::StringArray q; for (auto& f : m.todas()) for (auto& i : f->inserts) if (std::find (m.tomNaoFoi.begin(), m.tomNaoFoi.end(), i) != m.tomNaoFoi.end()) q.addIfNotAlreadyThere (U (rotulo (*f).c_str())); m.tomNaoFoi.clear(); if (q.size()) avisar (U ("O tom NÃO mudou em: ") + q.joinIntoString (", ") + ".", 6000); }
-        for (auto& c : cartoes) c->medir(); if (mestre) mestre->medir(); if (painel) painel->medir(); if (auto* q = dynamic_cast<PainelRotas*> (folha.get())) q->medir(); lado.medir(); mudos.medir();
+        for (auto& c : cartoes) c->medir(); if (mestre) mestre->medir(); if (painel) painel->medir(); if (auto* q = dynamic_cast<PainelRotas*> (folha.get())) q->medir(); lado.medir(); mudos.medir(); if (conta % 10 == 0) m.motor.refazerSolo(); verSolo();
         if (conta % 3 == 0) for (auto* a : botoes) a->repaint();
         if (some && J::Time::getMillisecondCounter() > some) { some = 0; aviso.setVisible (false); resized(); }
         if (++conta % 10) return;
@@ -865,7 +882,7 @@ private:
         const J::Colour bom (0xff5ff0b8), at (0xffffc857), mau (0xffff6a5c), c[6] { ok ? bom : mau, bom, bom, bom, cpuVis > 80 ? mau : cpuVis > 60 ? at : bom, fa ? at : bom };
         for (int i = 0; i < 6; ++i) if (n[i] != txtVisor[i] || c[i] != corVisor[i] || (i == 4 && std::abs (antes - cpuVis) > .2f)) { txtVisor[i] = n[i]; corVisor[i] = c[i]; repaint (visor[i]); }
     }
-    Mesa& m; J::TextButton bPlug { "Buscar plugins" }, bPlaca { "Placa de som" }, bSalvar { "Salvar" }, bAbrir { U ("Sessão") }, bAuto { "AutoTrim" }, bTema { "Tema" }, bAtual { "Atualizar" }, bMais { "+" }; Atualizador atual; int faseVista = 0;
+    Mesa& m; J::TextButton bPlug { "Buscar plugins" }, bPlaca { "Placa de som" }, bSalvar { "Salvar" }, bAbrir { U ("Sessão") }, bAuto { "AutoTrim" }, bTema { "Tema" }, bAtual { "Atualizar" }, bMais { "+" }; BotaoSolo bSolo { "SOLO" }; Atualizador atual; int faseVista = 0;
     J::Component::SafePointer<JanelaSolta> jAuto, jPlaca, jBusca, jLat; BotaoMais mais; std::set<const Insert*> avisados; J::OwnedArray<Aba> botoes;
     J::Label aviso; J::Rectangle<int> visor[6]; J::String txtVisor[6]; J::Colour corVisor[6]; float cpuVis = 0, cpuPico = 0; J::Viewport vista; J::Component pista; std::vector<std::unique_ptr<FaixaUI>> cartoes; std::unique_ptr<FaixaUI> mestre; std::unique_ptr<PainelCanal> painel; int canal = -1; std::map<int, std::weak_ptr<Insert>> ultimos; BarraLado lado { m }; MudosDca mudos { m }; J::Component::SafePointer<JanelaSolta> jFal, jElo; int modo = 0, ultimoCanal = -1; std::unique_ptr<J::Component> folha; J::Rectangle<int> areaAjustes; std::function<void (Tecla)> capturando; J::Component::SafePointer<JanelaSolta> jAtalho;
     struct Arrasto { int id = -1, de = 0; J::Point<int> p; J::uint32 t = 0; int aba = -1; } arr; std::unique_ptr<FaixaUI> emMao; bool emMaoAqui = false; int passoX = 80;
@@ -888,6 +905,7 @@ inline FaixaUI::FaixaUI (Mesa& me, FaixaPtr x, Tela& t) : m (me), f (std::move (
     fader.setValue (emDb (f->fader), J::dontSendNotification); fader.setDoubleClickReturnValue (true, 0); fader.onValueChange = [this] { f->fader = ganho (fader.getValue()); valor.setText (txtDb (fader.getValue()), J::dontSendNotification); m.sujo = true; };
     addAndMakeVisible (valor); valor.setJustificationType (J::Justification::centred); valor.setText (txtDb (fader.getValue()), J::dontSendNotification); valor.setFont (J::FontOptions (13.f)); valor.setEditable (false, true); valor.onTextChange = [this] { double v; if (lerDb (valor.getText(), v)) fader.setValue (J::jlimit (-90.0, 10.0, v)); valor.setText (txtDb (fader.getValue()), J::dontSendNotification); };
     addAndMakeVisible (mudo); mudo.setColour (J::TextButton::buttonOnColourId, J::Colour (0xffe5453c)); mudo.onClick = [this] { f->mudo = ! f->mudo; mudo.setToggleState (f->mudo, J::dontSendNotification); m.sujo = true; }; mudo.setToggleState (f->mudo, J::dontSendNotification);
+    if (! e (Tipo::master) && ! e (Tipo::matriz)) { addAndMakeVisible (solo); solo.setTooltip (U ("Solo. Option: só este. Botão direito: onde o solo sai")); solo.onClick = [this] { tela.solar (f, J::ModifierKeys::currentModifiers.isAltDown()); }; solo.menu = [this] { tela.menuSolo(); }; solo.setToggleState (f->solo, J::dontSendNotification); }
     if (! d) { addAndMakeVisible (mE); addAndMakeVisible (mS); addAndMakeVisible (sai); if (! e (Tipo::matriz)) for (int i = 0; i < EnvioUI::kVis; ++i) { auto* v = envs.add (new EnvioUI (m, f, i)); addAndMakeVisible (v); v->mudou = [this] { tela.textos(); }; } } if (! e (Tipo::master) && ! e (Tipo::matriz)) addAndMakeVisible (bdca);
     if (e (Tipo::canal)) for (auto* b : { &ent, &alvo, &fase }) addAndMakeVisible (b);
     alvo.onClick = [this] { menuAlvo(); }; fase.setColour (J::TextButton::buttonOnColourId, Cor::ambar); fase.setToggleState (f->fase, J::dontSendNotification); fase.onClick = [this] { f->fase = ! f->fase; fase.setToggleState (f->fase, J::dontSendNotification); m.sujo = true; };
@@ -921,11 +939,11 @@ inline void FaixaUI::textos()
 }
 inline void FaixaUI::valores()
 {
-    auto p = [] (J::Slider& s, double v) { if (! s.isMouseButtonDown()) s.setValue (v, J::dontSendNotification); }; p (fader, emDb (f->fader)); p (pan, f->pan); mudo.setToggleState (f->mudo, J::dontSendNotification); fase.setToggleState (f->fase, J::dontSendNotification); if (! valor.isBeingEdited()) valor.setText (txtDb (fader.getValue()), J::dontSendNotification);
+    auto p = [] (J::Slider& s, double v) { if (! s.isMouseButtonDown()) s.setValue (v, J::dontSendNotification); }; p (fader, emDb (f->fader)); p (pan, f->pan); mudo.setToggleState (f->mudo, J::dontSendNotification); solo.setToggleState (f->solo, J::dontSendNotification); fase.setToggleState (f->fase, J::dontSendNotification); if (! valor.isBeingEdited()) valor.setText (txtDb (fader.getValue()), J::dontSendNotification);
 }
 inline void FaixaUI::medir()
 {
-    for (auto* v : envs) v->medir(); if (mudo.getToggleState() != f->mudo) valores();
+    for (auto* v : envs) v->medir(); if (mudo.getToggleState() != f->mudo || solo.getToggleState() != f->solo) valores();
     if (linha) return;
     if (e (Tipo::dca)) return;
     const double dif = emDb (f->seg) - f->alvoDb; luz = ! f->usarAuto || emDb (f->seg) < AutoTrim::mudoDb ? 0 : dif > 3 ? 3 : dif < -6 ? 2 : 1; if (luz != luzAntes) { luzAntes = luz; repaint(); }
@@ -944,7 +962,7 @@ inline void FaixaUI::resized()
         meio (r.removeFromTop (34), trim, pan); rot = r.removeFromTop (14); r.removeFromTop (3);
         for (int i = 0; i < envs.size(); ++i) { envs[i]->setVisible (! baixo || i < 2); if (envs[i]->isVisible()) envs[i]->setBounds (r.removeFromTop (17)); } r.removeFromTop (3); if (bdca.isVisible()) { bdca.setBounds (r.removeFromTop (19)); r.removeFromTop (2); } sai.setBounds (r.removeFromTop (21));
     }
-    r.removeFromBottom (6); mudo.setBounds (r.removeFromBottom (26)); r.removeFromBottom (3); valor.setBounds (r.removeFromBottom (19)); r.removeFromBottom (4); r.removeFromTop (8);
+    r.removeFromBottom (6); { auto a = r.removeFromBottom (26); if (solo.isVisible()) { solo.setBounds (a.removeFromRight (std::max (20, a.getWidth() / 3))); a.removeFromRight (2); } mudo.setBounds (a); } r.removeFromBottom (3); valor.setBounds (r.removeFromBottom (19)); r.removeFromBottom (4); r.removeFromTop (8);
     if (! e (Tipo::dca)) { const bool fina = getWidth() < 78; mS.setBounds (r.removeFromRight (fina ? 10 : 13)); r.removeFromRight (2); mE.setBounds (r.removeFromRight (fina ? 5 : 7)); }
     fader.setBounds (r.withTrimmedLeft (std::max (0, r.getWidth() - (getWidth() < 78 ? 27 : 34)))); if (e (Tipo::dca)) fader.setBounds (r); fader.setMouseDragSensitivity (std::max (40, r.getHeight() - 36));   // 1 pixel do mouse = 1 pixel do fader
 }

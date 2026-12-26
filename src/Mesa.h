@@ -234,7 +234,7 @@ public:
     void excluir (int id)
     {
         auto f = motor.achar (id); if (! f || f == motor.master) return;
-        if (f->tipo == Tipo::dca) { const unsigned bit = 1u << (id - 401); for (auto& x : motor.faixas) x->dcas &= ~bit; f->fader = 1.f; f->mudo = false; f->nome.clear(); f->oculta = true; } else motor.remover (id);
+        if (f->tipo == Tipo::dca) { const unsigned bit = 1u << (id - 401); for (auto& x : motor.faixas) x->dcas &= ~bit; f->fader = 1.f; f->mudo = false; f->solo = false; f->nome.clear(); f->oculta = true; motor.refazerSolo(); } else motor.remover (id);
         cores.erase (id); autotrim.med.erase (id); autotrim.desfazer.erase (id); for (auto& p : paginas) p.ids.erase (std::remove (p.ids.begin(), p.ids.end(), id), p.ids.end()); for (auto& v : fixas) v.erase (std::remove (v.begin(), v.end(), id), v.end()); sujo = true;
     }
     void entradasEmSequencia (bool ligar) { motor.segurar (true); for (auto& f : motor.faixas) if (f->tipo == Tipo::canal) motor.definirEntrada (*f, ligar ? f->id - 1 : -1); motor.segurar (false); sujo = true; }
@@ -260,7 +260,7 @@ public:
     void tirarPlugins (Faixa& f) { guardarFaixa (f); f.inserts.clear(); motor.publicar(); sujo = true; }
     void resetar (Faixa& f)                              // volta a nascer: so o numero
     {
-        guardarFaixa (f); motor.segurar (true); f.nome.clear(); cores.erase (f.id); f.inserts.clear(); f.envios.clear(); f.saida = 0; f.fader = f.tipo == Tipo::canal ? 0.f : 1.f; f.trim = 1.f; f.pan = 0.f; f.mudo = false; f.fase = false; f.alvoDb = -12.f; f.usarAuto = true; f.dcas = 0u; f.safe = false; f.seg = 0;
+        guardarFaixa (f); motor.segurar (true); f.nome.clear(); cores.erase (f.id); f.inserts.clear(); f.envios.clear(); f.saida = 0; f.fader = f.tipo == Tipo::canal ? 0.f : 1.f; f.trim = 1.f; f.pan = 0.f; f.mudo = false; f.solo = false; f.fase = false; f.alvoDb = -12.f; f.usarAuto = true; f.dcas = 0u; f.safe = false; f.seg = 0;
         if (f.tipo == Tipo::canal) { f.entradaL = -1; f.entradaR = -1; } if (f.tipo == Tipo::dca) for (auto& x : motor.faixas) x->dcas &= ~(1u << (f.id - 401)); autotrim.med.erase (f.id); motor.segurar (false); sujo = true;
     }
     int desfazerLimpeza()                                // devolve a faixa que voltou, ou -1
@@ -382,7 +382,7 @@ public:
     std::vector<FaixaPtr> todas() const { auto v = motor.faixas; v.push_back (motor.master); for (auto& d : motor.dca) v.push_back (d); return v; }
     std::unique_ptr<J::XmlElement> paraXml (bool comCenas = false) const
     {
-        auto x = std::make_unique<J::XmlElement> ("MESA"); x->setAttribute ("versao", 2); x->setAttribute ("cru", 1); x->setAttribute ("pagina", pagina); x->setAttribute ("bpm", relogio.bpm.load()); x->setAttribute ("cena", cenaAtual); x->setAttribute ("cenaPlugins", cenaComPlugins);
+        auto x = std::make_unique<J::XmlElement> ("MESA"); x->setAttribute ("versao", 2); x->setAttribute ("cru", 1); x->setAttribute ("pagina", pagina); x->setAttribute ("bpm", relogio.bpm.load()); x->setAttribute ("cena", cenaAtual); x->setAttribute ("cenaPlugins", cenaComPlugins); if (motor.foneFis >= 0) x->setAttribute ("fone", motor.foneFis.load());      // o solo em si nunca e salvo: a mesa sempre abre sem solo
         for (auto& f : todas())
         {
             auto* e = x->createNewChildElement ("FAIXA");
@@ -443,7 +443,7 @@ public:
         {
             porRotas (*e);
         }
-        uidTopo = std::max (topo, uidTopo); relogio.bpm = x->getDoubleAttribute ("bpm", 120); cenaComPlugins = x->getBoolAttribute ("cenaPlugins", true);
+        uidTopo = std::max (topo, uidTopo); relogio.bpm = x->getDoubleAttribute ("bpm", 120); motor.foneFis = x->getIntAttribute ("fone", -1); cenaComPlugins = x->getBoolAttribute ("cenaPlugins", true);
         for (auto* e : x->getChildWithTagNameIterator ("ATALHO")) { const int k = e->getIntAttribute ("n", -1); if (k < 0 || k > 15) continue; auto& a = atalhos[(size_t) k]; a.nome = e->getStringAttribute ("nome"); a.temCor = e->hasAttribute ("cor"); if (a.temCor) a.cor = J::Colour::fromString (e->getStringAttribute ("cor")); a.tipo = e->getIntAttribute ("tipo"); a.valor = e->getIntAttribute ("valor"); a.raiz = (float) e->getDoubleAttribute ("raiz"); a.esc = (float) e->getDoubleAttribute ("esc"); a.dono = e->getStringAttribute ("dono"); a.txt = e->getStringAttribute ("txt"); for (auto& s : J::StringArray::fromTokens (e->getStringAttribute ("alvos"), false)) a.alvos.push_back (s.getIntValue()); a.tecla = { e->getIntAttribute ("cod", -1), e->getIntAttribute ("mods"), e->getStringAttribute ("tecla") }; }
         if (x->getChildByName ("CENA")) lerCenas (*x); else if (arq == arquivo) if (auto c = J::parseXML (arqCenas())) lerCenas (*c); cenaAtual = x->getIntAttribute ("cena", -1); if (cenaAtual >= (int) cenas.size()) cenaAtual = -1;
         if (x->getChildByName ("FIXA")) for (auto& v : fixas) v.clear();

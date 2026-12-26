@@ -49,6 +49,15 @@ int main()
     t.dc (0.1f); t.estavel(); float v0 = q->visto; cx->fader = 0.1f; t.estavel(); OK (perto (v0, q->visto) && perto (v0, 0.2f), "fader nao muda o que entra no plugin");
     cx->fader = 1; for (auto& i : cx->inserts) i->ligado = false; OK (perto (t.estavel(), 0.3f) && t.m.latenciaPlugins() == 377, "desligar plugin nao muda o tempo");
     t.m.remover (cx->id); OK (perto (t.estavel(), 0.3f) && c1->saida == bat->id, "apagar o bus: canais seguem para a bateria"); }
+  { // solo
+    Rig t (3); auto bu = t.m.adicionar (Tipo::canal, "bumbo"), cx = t.m.adicionar (Tipo::canal, "caixa"), vz = t.m.adicionar (Tipo::canal, "voz"), bat = t.m.adicionar (Tipo::bus, "bat"), par = t.m.adicionar (Tipo::bus, "par"), rev = t.m.adicionar (Tipo::fx, "rev");
+    DE (t, bu, 0); DE (t, cx, 1); DE (t, vz, 2); t.m.definirSaida (bu->id, bat->id); t.m.definirSaida (cx->id, bat->id); t.m.envio (bu->id, par->id, true)->nivel = 1.f; t.m.envio (cx->id, rev->id, true)->nivel = 1.f; t.m.envio (vz->id, rev->id, true)->nivel = 1.f;
+    for (float& x : t.in[0]) x = .1f; for (float& x : t.in[1]) x = .02f; for (float& x : t.in[2]) x = .003f; auto so = [&] (FaixaPtr f, bool s) { f->solo = s; t.m.refazerSolo(); }; const float tudo = .2f + .04f + .006f; OK (perto (t.estavel(), tudo), "mesa sem solo");
+    so (bu, true); OK (std::abs (t.estavel() - .2f) < 1e-5f, "solo no bumbo: so ele, com o grupo e a paralela dele"); so (cx, true); OK (std::abs (t.estavel() - .24f) < 1e-5f, "dois solos somam"); so (bu, false); OK (std::abs (t.estavel() - .04f) < 1e-5f, "solo na caixa leva o reverb dela, sem a voz"); so (cx, false);
+    so (bat, true); OK (std::abs (t.estavel() - .12f) < 1e-5f, "solo no grupo: todos os canais dele, sem os envios"); so (bat, false); so (rev, true); OK (std::abs (t.estavel() - .023f) < 1e-5f, "solo no reverb: so o efeito"); so (rev, false);
+    vz->dcas = 4u; t.m.dca[2]->solo = true; t.m.refazerSolo(); OK (std::abs (t.estavel() - .006f) < 1e-5f, "solo no DCA"); t.m.limparSolo(); OK (! t.m.temSolo() && perto (t.estavel(), tudo), "tirar solos: volta tudo");
+    std::vector<float> f1 (64), f2 (64); const float* e[3] { t.in[0].data(), t.in[1].data(), t.in[2].data() }; float* o[4] { t.L.data(), t.R.data(), f1.data(), f2.data() }; auto roda = [&] (int b) { noAudio = true; while (b--) t.m.processar (e, 3, o, 4, 64); noAudio = false; };
+    t.m.foneFis = 2; bu->fader = 0.f; bu->mudo = true; so (bu, true); roda (1500); OK (std::abs (f1[63] - .1f) < 1e-5f && std::abs (f2[63] - .1f) < 1e-5f && perto (t.L[63], .046f), "solo no fone: ouve com fader embaixo e mute, e o P.A. nao muda"); so (bu, false); roda (1500); OK (std::abs (f1[63]) < 1e-6f, "sem solo o fone cala"); t.m.foneFis = 0; so (bu, true); OK (! t.m.soloNoFone(), "fone na saida do P.A. e recusado"); }
   { // compressao paralela, FX, matriz e DCA
     Rig t (2); auto c = t.m.adicionar (Tipo::canal, "c"), bat = t.m.adicionar (Tipo::bus, "bat"), par = t.m.adicionar (Tipo::bus, "paralela"), fx = t.m.adicionar (Tipo::fx, "rev"), mt = t.m.adicionar (Tipo::matriz, "mt");
     DE (t, c, 0); t.m.definirSaida (c->id, bat->id); t.m.definirSaida (par->id, bat->id); auto e = t.m.envio (c->id, par->id, true); e->nivel = 1.f;
@@ -81,7 +90,7 @@ int main()
       else if (k == 2 && f->inserts.size() < 3) t.m.inserir (*f, std::make_unique<Lat> ((int) (g() % 500)));
       else if (k == 3 && ! f->inserts.empty()) t.m.tirarInsert (*f, f->inserts[0]);
       else if (k == 4 && ! fs.empty()) { int o = fs[g() % fs.size()]->id; if (g() % 2) t.m.definirSaida (f->id, o); else if (g() % 3) { if (auto e = t.m.envio (f->id, o, true)) e->nivel = 0.3f; } else t.m.tirarEnvio (f->id, o); }
-      else if (k == 5) f->mudo = ! f->mudo; else f->fader = (float) (g() % 100) / 100.f; }
+      else if (k == 5) { f->mudo = ! f->mudo; f->solo = g() % 4 == 0; t.m.foneFis = g() % 2 ? 1 : -1; t.m.refazerSolo(); } else f->fader = (float) (g() % 100) / 100.f; }
     fim = true; a.join(); printf ("       %d mudancas com o audio rodando\n", ops); OK (maus == 0, "mudancas ao vivo sem som invalido"); }
   OK (alocou == 0, "thread de audio nunca alocou nem liberou memoria");
   { Rig t (64); auto b = t.m.adicionar (Tipo::bus, "b"); for (int i = 0; i < 64; ++i) { auto c = t.m.adicionar (Tipo::canal, "c"); DE (t, c, i); t.m.definirSaida (c->id, b->id); }

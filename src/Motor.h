@@ -127,7 +127,7 @@ enum class Tipo { canal, bus, master, fx, matriz, dca };
 struct Envio                                        // ligacao de uma faixa para outra
 {
     int destino = 0;                                // so a tela
-    std::atomic<float> nivel { 0.f }; std::atomic<bool> pre { false };
+    std::atomic<float> nivel { 0.f }; std::atomic<bool> pre { false }, corta { false };      // corta: calado pelo solo de outra faixa
     float gL = 0.f, gR = 0.f; int atual = -1;       // so o audio
 };
 
@@ -145,7 +145,7 @@ struct Faixa
     float vis[4] {}, seg = 0; unsigned tSeg = 0;    // niveis ja lidos para desenhar
     // tela escreve, audio le:
     std::atomic<float> trim { 1.f }, fader { 1.f }, pan { 0.f };
-    std::atomic<bool> mudo { false }, fase { false }, usarAuto { true };
+    std::atomic<bool> mudo { false }, solo { false }, noFone { false }, fase { false }, usarAuto { true };
     std::atomic<unsigned> dcas { 0 };
     std::atomic<int> saidaFis { -1 };               // P.A. e matrizes: primeiro canal fisico do par
     std::atomic<float> alvoDb { -12.f };            // AutoTrim: pico desejado depois do trim
@@ -153,7 +153,7 @@ struct Faixa
     Medidor bruto, entrada[2], saidaM[2];
     // so a thread de audio:
     std::vector<float> l = std::vector<float> (kBlocoMax), r = std::vector<float> (kBlocoMax);
-    Atraso anel; float gTrim = 1.f, gL = 0.f, gR = 0.f; long long visto = -10;
+    Atraso anel; float gTrim = 1.f, gL = 0.f, gR = 0.f, gFone = 0.f; int foneAtual = -1; long long visto = -10;
 };
 using FaixaPtr = std::shared_ptr<Faixa>;
 
@@ -186,8 +186,8 @@ public:
     }
     void limpar()
     {
-        faixas.clear(); proximo = 1; master->inserts.clear(); master->envios.clear(); master->fader = 1.f; master->trim = 1.f; master->pan = 0.f; master->mudo = false; master->saidaFis = 0;
-        for (int i = 0; i < kDcas; ++i) { auto& d = *dca[(size_t) i]; d.fader = 1.f; d.mudo = false; d.nome = "DCA " + std::to_string (i + 1); }
+        faixas.clear(); foneFis = -1; proximo = 1; master->inserts.clear(); master->envios.clear(); master->fader = 1.f; master->trim = 1.f; master->pan = 0.f; master->mudo = false; master->saidaFis = 0;
+        for (int i = 0; i < kDcas; ++i) { auto& d = *dca[(size_t) i]; d.fader = 1.f; d.mudo = false; d.solo = false; d.nome = "DCA " + std::to_string (i + 1); }
         publicar();
     }
     FaixaPtr achar (int id) const
@@ -228,6 +228,20 @@ public:
         auto f = achar (de); if (! f || f == master) return false;
         f->saida = para; publicar(); return true;
     }
+    // Solo. Sem saida de fone: cala no P.A. o que nao leva nem traz som das faixas em solo. Com saida de fone: o P.A. nao muda.
+    std::atomic<int> foneFis { -1 };
+    bool soloNoFone() const { const int f = foneFis; return f >= 0 && f != master->saidaFis; }
+    bool temSolo() const { for (auto& f : faixas) if (f->solo) return true; for (auto& d : dca) if (d->solo && ! d->oculta) return true; return false; }
+    void limparSolo() { for (auto& f : faixas) f->solo = false; for (auto& d : dca) d->solo = false; refazerSolo(); }
+    void refazerSolo()
+    {
+        unsigned ds = 0; for (int i = 0; i < kDcas; ++i) if (dca[(size_t) i]->solo && ! dca[(size_t) i]->oculta) ds |= 1u << i;
+        std::set<int> frente, tras; const bool fone = soloNoFone(); bool tem = false; for (auto& f : faixas) { const bool s = f->solo || (f->dcas & ds); f->noFone = s && fone; if (s) { tem = true; frente.insert (f->id); tras.insert (f->id); } }
+        tem |= ds != 0; const bool lugar = tem && ! fone; auto liga = [] (const FaixaPtr& f, auto fn) { if (f->tipo != Tipo::master && f->tipo != Tipo::matriz && f->saida >= 0) fn (f->saida, *f->principal); for (auto& e : f->envios) fn (e->destino, *e); };
+        auto todas = faixas; todas.push_back (master);
+        if (lugar) for (bool mais = true; mais;) { mais = false; for (auto& f : todas) liga (f, [&] (int d, Envio&) { if (frente.count (f->id)) mais |= frente.insert (d).second; if (tras.count (d)) mais |= tras.insert (f->id).second; }); }
+        for (auto& f : todas) liga (f, [&] (int d, Envio& e) { e.corta = lugar && f != master && ! frente.count (f->id) && ! tras.count (d); });
+    }
     void definirEntrada (Faixa& f, int l, int r = -1) { f.entradaL = l; f.entradaR = r; publicar(); }
     std::shared_ptr<Envio> envio (int de, int para, bool criar)
     {
@@ -256,7 +270,7 @@ public:
     void publicar()
     {
         if (segurando) return;
-        recolher();
+        recolher(); refazerSolo();
         std::vector<FaixaPtr> todas; for (auto& f : faixas) if (f->tipo != Tipo::dca) todas.push_back (f);
         todas.push_back (master);
         const int q = (int) todas.size(); std::map<int, int> ix; for (int i = 0; i < q; ++i) ix[todas[(size_t) i]->id] = i;
@@ -297,6 +311,7 @@ public:
             for (auto& x : lig[k]) { const int v = real[k] + std::clamp (chega[(size_t) x.d] - sai[k], 0, kAtrasoMax); if (veio[(size_t) x.d] < 0 || v > real[(size_t) x.d]) { real[(size_t) x.d] = v; veio[(size_t) x.d] = i; } }
         }
         for (int i = q - 1; i >= 0; i = veio[(size_t) i]) critico.insert (todas[(size_t) i]->id);
+        for (int i = 0; i < q; ++i) if (pos[(size_t) i] >= 0) g->nos[(size_t) pos[(size_t) i]].fim = std::clamp (sai[(size_t) (q - 1)] - sai[(size_t) i], 0, kAtrasoMax);
         latenciaTotal = sai[(size_t) (q - 1)]; latenciaPior = real[(size_t) (q - 1)]; ativos = nl;
         delete pendente.exchange (g.release(), std::memory_order_acq_rel);
     }
@@ -331,7 +346,7 @@ public:
 
 private:
     struct LigNo { int d, espera; std::shared_ptr<Envio> e; };
-    struct No { FaixaPtr f; std::vector<std::shared_ptr<Insert>> ins; std::vector<int> lat; std::vector<LigNo> lig; };
+    struct No { FaixaPtr f; std::vector<std::shared_ptr<Insert>> ins; std::vector<int> lat; std::vector<LigNo> lig; int fim = 0; };      // fim: quanto falta desta faixa ate o P.A.
     struct Grafo { std::vector<No> nos; };
 
     static FaixaPtr nova (int id, Tipo t, std::string n)
@@ -345,7 +360,7 @@ private:
 
         for (auto& no : nos)
         {
-            if (no.f->visto != conta - 1) { no.f->anel.limpar(); no.f->gL = no.f->gR = 0.f; for (auto& x : no.lig) x.e->gL = x.e->gR = 0.f; }
+            if (no.f->visto != conta - 1) { no.f->anel.limpar(); no.f->gFone = 0.f; no.f->foneAtual = -1; no.f->gL = no.f->gR = 0.f; for (auto& x : no.lig) x.e->gL = x.e->gR = 0.f; }
             no.f->visto = conta;
             if (no.f->tipo != Tipo::canal) { std::fill_n (no.f->l.data(), n, 0.f); std::fill_n (no.f->r.data(), n, 0.f); }
         }
@@ -384,12 +399,20 @@ private:
                 }
             }
             f.gL = gL; f.gR = gR;
-            if (no.lig.empty()) continue;
+            const float fo = passo (f.gFone, f.noFone.load (rx) ? 1.f : 0.f, k); const bool fone = fo > 0.f || f.gFone > 0.f;
+            if (no.lig.empty() && ! fone) continue;
 
             f.anel.gravar (l, r, n);                    // guarda antes do fader: serve para envio PRE e POS
+            if (fone)                                   // solo no fone: antes do fader e do mute, junto com o tempo do P.A.
+            {
+                const int c = foneFis.load (rx); f.anel.ler (tl, tr, n, no.fim, f.foneAtual);
+                for (int i = 0; c >= 0 && i < n; ++i) { const float y = f.gFone + (fo - f.gFone) * (float) (i + 1) / (float) n; if (c < nOut && out[c]) out[c][ini + i] += tl[i] * y; if (c + 1 < nOut && out[c + 1]) out[c + 1][ini + i] += tr[i] * y; }
+                f.gFone = fo;
+            }
+            else f.foneAtual = -1;
             for (auto& x : no.lig)
             {
-                auto& e = *x.e; const bool pr = &e == f.principal.get(), pre = ! pr && e.pre.load (rx); const float nv = mudo ? 0.f : (pr ? 1.f : e.nivel.load (rx)) * (pre ? 1.f : g);
+                auto& e = *x.e; const bool pr = &e == f.principal.get(), pre = ! pr && e.pre.load (rx); const float nv = mudo || e.corta.load (rx) ? 0.f : (pr ? 1.f : e.nivel.load (rx)) * (pre ? 1.f : g);
                 const float aL = nv * (pre ? 1.f : pL), aR = nv * (pre ? 1.f : pR);
                 if (aL == 0.f && aR == 0.f && e.gL == 0.f && e.gR == 0.f) { e.atual = x.espera; continue; }
                 f.anel.ler (tl, tr, n, x.espera, e.atual); const float bL = passo (e.gL, aL, k), bR = passo (e.gR, aR, k); auto& d = *nos[(size_t) x.d].f;

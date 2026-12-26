@@ -26,6 +26,7 @@ ENVIOS: na faixa, clique no "+" e escolha o reverb ou o grupo. Arraste para o la
 ARRASTAR: segure o nome da faixa e leve para o lado. Para outra pagina, pare em cima do nome dela. Grupo, FX e DCA continuam tambem na pagina deles.
 PLUGINS: segure o plugin e leve para outro canal. Segurando Option, copia com o mesmo ajuste. Para outra pagina, pare em cima do nome dela.
 MUTE DOS DCAS: os 10 botoes do alto. Botao direito abre a pagina DCA.
+SOLO: o S ao lado do MUTE. Sai no P.A. (os outros calam) ou, com botao direito, numa saida de fone sem mexer no P.A. O SOLO do alto pisca enquanto houver solo; clique nele para tirar todos.
 FALHAS: mostra as do ultimo minuto. Clique para ver o total, a causa provavel e zerar.
 NOMES: dois cliques no nome, digite, Tab vai para o proximo. Botao direito no nome: cor, limpar (plugins ou tudo), SAFE, excluir.
 CENAS: guardam fader, mute, pan, fase, saida, envios, DCA e plugins. Nao mexem em nome, cor, entrada nem trim. Faixa SAFE fica de fora.
