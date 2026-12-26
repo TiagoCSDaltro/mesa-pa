@@ -30,10 +30,10 @@ namespace tom
 {
     float real (juce::AudioPluginInstance& a, juce::AudioProcessorParameter& p)
     {
-        struct V : juce::ExtensionsVisitor { AudioUnit u = nullptr; void visitAudioUnitClient (const AudioUnitClient& c) override { u = c.getAudioUnitHandle(); } } v; a.getExtensions (v); const float guardado = p.getValue();
-        auto* h = dynamic_cast<juce::HostedAudioProcessorParameter*> (&p); if (! v.u || ! h) return guardado; const auto id = (AudioUnitParameterID) h->getParameterID().getLargeIntValue();
-        AudioUnitParameterInfo i {}; UInt32 n = sizeof (i); if (AudioUnitGetProperty (v.u, kAudioUnitProperty_ParameterInfo, kAudioUnitScope_Global, id, &i, &n) != noErr) return guardado;
+        auto* c = a.getAudioUnitClient(); const AudioUnit u = c != nullptr ? c->getAudioUnitHandle() : nullptr; const float guardado = p.getValue();
+        auto* h = dynamic_cast<juce::HostedAudioProcessorParameter*> (&p); if (u == nullptr || h == nullptr) return guardado; const auto id = (AudioUnitParameterID) h->getParameterID().getLargeIntValue();
+        AudioUnitParameterInfo i {}; UInt32 n = sizeof (i); if (AudioUnitGetProperty (u, kAudioUnitProperty_ParameterInfo, kAudioUnitScope_Global, id, &i, &n) != noErr) return guardado;
         if ((i.flags & kAudioUnitParameterFlag_CFNameRelease) && i.cfNameString) CFRelease (i.cfNameString);
-        AudioUnitParameterValue x = 0; if (AudioUnitGetParameter (v.u, id, kAudioUnitScope_Global, 0, &x) != noErr || i.maxValue <= i.minValue) return guardado; return (x - i.minValue) / (i.maxValue - i.minValue);
+        AudioUnitParameterValue x = 0; if (AudioUnitGetParameter (u, id, kAudioUnitScope_Global, 0, &x) != noErr || i.maxValue <= i.minValue) return guardado; return (x - i.minValue) / (i.maxValue - i.minValue);
     }
 }
