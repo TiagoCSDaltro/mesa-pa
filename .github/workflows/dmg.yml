@@ -47,6 +47,15 @@ jobs:
           d=os.environ['RUNNER_TEMP']; esc=lambda s:s.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
           print('::notice title=mac::'+esc(open(d+'/mac.txt',errors='replace').read()[-6000:]))
           PY
+      - name: Testar queda e volta no Mac
+        if: "!contains(github.event.head_commit.message, '[publicar]')"
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          APP="$(find "$RUNNER_TEMP/b/MesaPA_artefacts" -maxdepth 2 -name 'Rack Live.app' | head -1)"; D="$HOME/Library/Application Support/Mesa PA"; quem() { ls "$D" 2>/dev/null | sed -n 's/^rodando-//p' | head -1; }; R=""
+          unset MESA_DADOS; open -n "$APP"; for i in $(seq 100); do [ -f "$D/abriu-ok" ] && break; sleep 0.2; done; sleep 2; P=$(quem); R="abriu: pid $P"
+          for S in 9 11; do rm -f "$D/abriu-ok"; T=$(python3 -c 'import time;print(time.time())'); kill -$S $P; for i in $(seq 200); do N=$(quem); [ -n "$N" ] && [ "$N" != "$P" ] && [ -f "$D/abriu-ok" ] && break; sleep 0.1; done; R="$R | sinal $S: pid $P -> $N em $(python3 -c "import time;print(round(time.time()-$T,1))") s"; P=$N; sleep 2; done
+          R="$R | $(tr '\n' ' ' < "$D/quedas.xml" | head -c 600) | $(tr '\n' ' ' < "$D/queda-anterior.txt" | head -c 200)"; echo "::notice title=queda::$R"; pkill -9 -f "Rack Live" || true
       - name: Foto mac1
         if: "!contains(github.event.head_commit.message, '[publicar]')"
         continue-on-error: true
