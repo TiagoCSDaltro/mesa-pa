@@ -211,3 +211,24 @@ struct PainelFalhas : J::Component, J::Timer
     }
     void resized() override { zera.setBounds (getLocalBounds().reduced (16).removeFromBottom (34).removeFromRight (150)); }
 };
+
+struct EscolherCanal : J::Component, J::ListBoxModel           // para onde mover ou copiar
+{
+    struct Item { int id; J::String nome; J::Colour cor; bool livre; };
+    std::vector<Item> todos; bool copiar; J::ListBox lista { {}, this }; J::TextButton vai; std::function<void (int)> feito;
+    EscolherCanal (std::vector<Item> v, bool c, int comeca, std::function<void (int)> f) : todos (std::move (v)), copiar (c), feito (std::move (f))
+    {
+        addAndMakeVisible (lista); addAndMakeVisible (vai); lista.setRowHeight (32); vai.setColour (J::TextButton::buttonColourId, Cor::destaque); vai.setColour (J::TextButton::textColourOffId, J::Colours::white); vai.onClick = [this] { ir(); }; setSize (400, 500); lista.updateContent();
+        for (int i = 0; i < (int) todos.size(); ++i) if (todos[(size_t) i].id > comeca && todos[(size_t) i].livre) { lista.selectRow (i); break; } texto();
+    }
+    void ir() { const int r = lista.getSelectedRow(); if (r >= 0 && r < (int) todos.size() && feito) { auto f = feito; const int id = todos[(size_t) r].id; feito = nullptr; J::MessageManager::callAsync ([f, id] { f (id); }); } }
+    void texto() { const int r = lista.getSelectedRow(); vai.setEnabled (r >= 0); if (r < 0 || r >= (int) todos.size()) { vai.setButtonText ("Escolha um canal"); return; } auto& i = todos[(size_t) r]; const auto n = J::String (i.id) + (i.nome.isEmpty() ? J::String() : " " + i.nome); vai.setButtonText (i.livre ? (copiar ? "Copiar para o " : "Mover para o ") + n : (copiar ? "Substituir o " : "Trocar de lugar com o ") + n); }
+    int getNumRows() override { return (int) todos.size(); } void selectedRowsChanged (int) override { texto(); } void listBoxItemDoubleClicked (int, const J::MouseEvent&) override { ir(); } void returnKeyPressed (int) override { ir(); }
+    void paintListBoxItem (int r, J::Graphics& g, int w, int h, bool sel) override
+    {
+        if (r >= (int) todos.size()) return; auto& i = todos[(size_t) r]; g.setColour (sel ? Cor::destaque.withAlpha (.4f) : r % 2 ? Cor::campo : Cor::cartao); g.fillRect (0, 0, w, h - 1); g.setColour (i.cor); g.fillRoundedRectangle (8, 7, 6, (float) h - 15, 3); g.setFont (J::FontOptions (15.f, J::Font::bold)); g.setColour (Cor::texto); g.drawText (J::String (i.id), 24, 0, 34, h - 1, J::Justification::centredLeft);
+        g.setFont (J::FontOptions (14.f)); g.drawText (i.nome, 60, 0, w - 140, h - 1, J::Justification::centredLeft, true); g.setColour (i.livre ? Cor::verde : Cor::fraco); g.drawText (i.livre ? "livre" : "em uso", w - 74, 0, 64, h - 1, J::Justification::centredRight);
+    }
+    void paint (J::Graphics& g) override { g.fillAll (Cor::fundo); g.setColour (Cor::fraco); g.setFont (J::FontOptions (13.f)); g.drawFittedText (copiar ? U ("Leva plugins, envios, saída, DCA, fader e cor. A entrada fica por sua conta, e a cópia começa mutada.") : U ("Leva tudo, inclusive a entrada. O som não para."), getLocalBounds().reduced (12, 10).removeFromTop (34), J::Justification::centredLeft, 2); }
+    void resized() override { auto r = getLocalBounds().reduced (10); r.removeFromTop (40); vai.setBounds (r.removeFromBottom (36)); r.removeFromBottom (8); lista.setBounds (r); }
+};

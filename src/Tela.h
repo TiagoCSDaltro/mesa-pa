@@ -568,7 +568,7 @@ public:
        #if JUCE_MAC
         Teclas::desligar();
        #endif
-        jAtalho.deleteAndZero(); jFal.deleteAndZero(); jElo.deleteAndZero(); jIpad.deleteAndZero(); folha.reset(); m.aoMudar = nullptr; varre.reset(); jAuto.deleteAndZero(); jPlaca.deleteAndZero(); jBusca.deleteAndZero(); jLat.deleteAndZero(); painel.reset(); janelas.clear(); }
+        jAtalho.deleteAndZero(); jFal.deleteAndZero(); jElo.deleteAndZero(); jIpad.deleteAndZero(); jDest.deleteAndZero(); folha.reset(); m.aoMudar = nullptr; varre.reset(); jAuto.deleteAndZero(); jPlaca.deleteAndZero(); jBusca.deleteAndZero(); jLat.deleteAndZero(); painel.reset(); janelas.clear(); }
 
     std::vector<FaixaPtr> daPagina (int p) const
     {
@@ -721,7 +721,7 @@ public:
     void tema (J::Colour c)
     {
         Cor::guardar (c); if (auto* v = dynamic_cast<Visu*> (&J::LookAndFeel::getDefaultLookAndFeel())) v->cores();
-        faseVista = -1; for (auto* w : { (J::DocumentWindow*) jAuto.getComponent(), (J::DocumentWindow*) jPlaca.getComponent(), (J::DocumentWindow*) jBusca.getComponent(), (J::DocumentWindow*) jLat.getComponent(), (J::DocumentWindow*) jAtalho.getComponent(), (J::DocumentWindow*) jFal.getComponent(), (J::DocumentWindow*) jElo.getComponent(), (J::DocumentWindow*) jIpad.getComponent(), findParentComponentOfClass<J::DocumentWindow>() }) if (w) { w->setBackgroundColour (Cor::fundo); w->sendLookAndFeelChange(); w->repaint(); }
+        faseVista = -1; for (auto* w : { (J::DocumentWindow*) jAuto.getComponent(), (J::DocumentWindow*) jPlaca.getComponent(), (J::DocumentWindow*) jBusca.getComponent(), (J::DocumentWindow*) jLat.getComponent(), (J::DocumentWindow*) jAtalho.getComponent(), (J::DocumentWindow*) jFal.getComponent(), (J::DocumentWindow*) jElo.getComponent(), (J::DocumentWindow*) jIpad.getComponent(), (J::DocumentWindow*) jDest.getComponent(), findParentComponentOfClass<J::DocumentWindow>() }) if (w) { w->setBackgroundColour (Cor::fundo); w->sendLookAndFeelChange(); w->repaint(); }
         sendLookAndFeelChange(); refazer(); repaint();
     }
 
@@ -745,6 +745,19 @@ public:
         }), true);
     }
     J::Image logo { J::ImageCache::getFromMemory (BinaryData::logo_png, BinaryData::logo_pngSize) };
+    void refazerCanal (int id) { const bool ab = canal >= 0; painel.reset(); cartoes.clear(); botoes.clear(); if (ab) canal = id; refazer(); textos(); }
+    void moverCanal (int a, int b) { if (a == b || ! m.motor.achar (a) || ! m.motor.achar (b)) return; if (jBusca) jBusca.deleteAndZero(); const auto n = U (rotulo (*m.motor.achar (a)).c_str()); const bool vazio = Mesa::livre (*m.motor.achar (b)); if (! m.moverCanal (a, b)) return; refazerCanal (b); avisar (vazio ? n + U (" agora é o canal ") + J::String (b) + ". O " + J::String (a) + U (" ficou livre.") : U ("Os canais ") + J::String (a) + " e " + J::String (b) + " trocaram de lugar.", 5000); }
+    void copiarCanal (int a, int b)
+    {
+        if (a == b || ! m.motor.achar (a) || ! m.motor.achar (b)) return;
+        if (jBusca) jBusca.deleteAndZero(); for (auto& i : m.motor.achar (b)->inserts) fecharJanela (i.get()); const auto f = m.copiarCanal (a, b); refazerCanal (b); const bool sem = m.motor.achar (b)->entradaL < 0;
+        avisar (f.size() ? U ("Canal copiado, mas não abriu: ") + f.joinIntoString (", ") + "." : U ("Copiado para o canal ") + J::String (b) + (sem ? U (". Está mutado: escolha a entrada e abra o MUTE.") : U (". Está mutado: confira a entrada e abra o MUTE.")), 7000);
+    }
+    void escolherDestino (int a, bool copiar)
+    {
+        std::vector<EscolherCanal::Item> v; for (auto& f : m.motor.faixas) if (f->tipo == Tipo::canal && f->id != a) v.push_back ({ f->id, U (f->nome.c_str()), m.cor (f->id), Mesa::livre (*f) }); std::sort (v.begin(), v.end(), [] (auto& x, auto& y) { return x.id < y.id; });
+        J::Component::SafePointer<Tela> s (this); jDest.deleteAndZero(); jDest = new JanelaSolta ((copiar ? "Copiar " : "Mover ") + U (rotulo (*m.motor.achar (a)).c_str()), new EscolherCanal (std::move (v), copiar, a, [s, a, copiar] (int b) { if (! s) return; s->jDest.deleteAndZero(); if (! s->m.motor.achar (a) || ! s->m.motor.achar (b)) return; if (copiar) s->copiarCanal (a, b); else s->moverCanal (a, b); }), false);
+    }
     void excluirFaixa (int id) { auto f = m.motor.achar (id); if (! f) return; for (auto& i : f->inserts) fecharJanela (i.get()); if (jBusca) jBusca.deleteAndZero(); painel.reset(); cartoes.clear(); botoes.clear(); m.excluir (id); refazer(); }
     void tirarDaPagina (int id) { auto* l = m.listaDa (m.pagina); if (! l || ! m.podeTirar (id, m.pagina)) return; auto& v = *l; v.erase (std::remove (v.begin(), v.end(), id), v.end()); m.sujo = true; refazerDepois(); }
     void fecharJanela (const Insert* i) { if (painel && painel->sel.get() == i) painel->largar(); fecharSe ([i] (auto& x) { return x->ins.get() == i; }); }
@@ -888,7 +901,7 @@ private:
     }
     Mesa& m; J::TextButton bPlug { "Buscar plugins" }, bPlaca { "Placa de som" }, bSalvar { "Salvar" }, bAbrir { U ("Sessão") }, bAuto { "AutoTrim" }, bTema { "Tema" }, bAtual { "Atualizar" }, bIpad { "iPad e celular" }, bMais { "+" }; BotaoSolo bSolo { "SOLO" }; Atualizador atual; int faseVista = 0;
     J::Component::SafePointer<JanelaSolta> jAuto, jPlaca, jBusca, jLat; BotaoMais mais; std::set<const Insert*> avisados; J::OwnedArray<Aba> botoes;
-    J::Label aviso; J::Rectangle<int> visor[6]; J::String txtVisor[6]; J::Colour corVisor[6]; float cpuVis = 0, cpuPico = 0; J::Viewport vista; J::Component pista; std::vector<std::unique_ptr<FaixaUI>> cartoes; std::unique_ptr<FaixaUI> mestre; std::unique_ptr<PainelCanal> painel; int canal = -1; std::map<int, std::weak_ptr<Insert>> ultimos; BarraLado lado { m }; MudosDca mudos { m }; J::Component::SafePointer<JanelaSolta> jFal, jElo, jIpad; std::function<JanelaSolta*()> abrirIpad; std::function<void()> aposNiveis; int modo = 0, ultimoCanal = -1; std::unique_ptr<J::Component> folha; J::Rectangle<int> areaAjustes; std::function<void (Tecla)> capturando; J::Component::SafePointer<JanelaSolta> jAtalho;
+    J::Label aviso; J::Rectangle<int> visor[6]; J::String txtVisor[6]; J::Colour corVisor[6]; float cpuVis = 0, cpuPico = 0; J::Viewport vista; J::Component pista; std::vector<std::unique_ptr<FaixaUI>> cartoes; std::unique_ptr<FaixaUI> mestre; std::unique_ptr<PainelCanal> painel; int canal = -1; std::map<int, std::weak_ptr<Insert>> ultimos; BarraLado lado { m }; MudosDca mudos { m }; J::Component::SafePointer<JanelaSolta> jFal, jElo, jIpad, jDest; std::function<JanelaSolta*()> abrirIpad; std::function<void()> aposNiveis; int modo = 0, ultimoCanal = -1; std::unique_ptr<J::Component> folha; J::Rectangle<int> areaAjustes; std::function<void (Tecla)> capturando; J::Component::SafePointer<JanelaSolta> jAtalho;
     struct Arrasto { int id = -1, de = 0; J::Point<int> p; J::uint32 t = 0; int aba = -1; } arr; std::unique_ptr<FaixaUI> emMao; bool emMaoAqui = false; int passoX = 80;
     struct Fantasma : J::Component { J::Image im; J::Point<int> pega; Fantasma() { setInterceptsMouseClicks (false, false); } void paint (J::Graphics& g) override { g.setOpacity (.85f); g.drawImageAt (im, 0, 0); g.setOpacity (1.f); g.setColour (Cor::destaque); g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1), copia ? 4 : 6, 2); if (copia) { auto q = getLocalBounds().toFloat().removeFromRight (18).withSizeKeepingCentre (15, 15); g.setColour (Cor::verde); g.fillEllipse (q); g.setColour (J::Colours::white); g.setFont (J::FontOptions (15.f, J::Font::bold)); g.drawText ("+", q, J::Justification::centred); } } bool copia = false; } fantasma;
     struct ArrPlugin { std::shared_ptr<Insert> i; int de = 0; J::Point<int> p; bool copia = false; } arrP;
@@ -1029,8 +1042,9 @@ inline void FaixaUI::menuNome()
         p.addItem (U ("SAFE: as cenas não mexem nesta faixa"), true, f->safe, [s] { if (s) { s->f->safe = ! s->f->safe; s->m.sujo = true; s->tela.textos(); } });
         if (m.podeTirar (f->id, m.pagina)) p.addItem (U ("Tirar desta página"), [s] { if (s) s->tela.tirarDaPagina (s->f->id); });
         J::PopupMenu lp; J::Component::SafePointer<Tela> t3 (&tela); const int idf = f->id; auto dep = [t3] (std::function<void (Tela&)> fn) { return [t3, fn] { J::MessageManager::callAsync ([t3, fn] { if (t3) fn (*t3); }); }; };
+        if (f->tipo == Tipo::canal) { p.addSeparator(); p.addItem (U ("Mover para outro canal…"), dep ([idf] (Tela& q) { q.escolherDestino (idf, false); })); p.addItem (U ("Copiar para outro canal…"), dep ([idf] (Tela& q) { q.escolherDestino (idf, true); })); p.addSeparator(); }
         lp.addItem (U ("Apagar todos os plugins") + (f->inserts.empty() ? J::String() : " (" + J::String (f->inserts.size()) + ")"), ! f->inserts.empty(), false, dep ([idf] (Tela& q) { q.limparFaixa (idf, false); })); lp.addItem (U ("Resetar: sem nome, cor, plugins, envios e entrada"), dep ([idf] (Tela& q) { q.limparFaixa (idf, true); }));
-        lp.addSeparator(); lp.addItem (U ("Desfazer a última limpeza"), m.faixaLimpa != nullptr, false, dep ([] (Tela& q) { q.desfazerLimpeza(); })); p.addSubMenu ("Limpar", lp);
+        lp.addSeparator(); lp.addItem (U ("Desfazer a última limpeza ou cópia"), m.faixaLimpa != nullptr, false, dep ([] (Tela& q) { q.desfazerLimpeza(); })); p.addSubMenu ("Limpar", lp);
         J::PopupMenu x; x.addItem (f->inserts.empty() ? U ("Confirmar: excluir") : U ("Confirmar: excluir, com os ") + J::String (f->inserts.size()) + " plugins", [s] { if (s) { J::Component::SafePointer<Tela> t2 (&s->tela); const int id = s->f->id; J::MessageManager::callAsync ([t2, id] { if (t2) t2->excluirFaixa (id); }); } }); p.addSeparator(); p.addSubMenu ("Excluir " + U (rotulo (*f).c_str()), x);
     }
     p.showMenuAsync (J::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (cab)));

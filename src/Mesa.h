@@ -254,6 +254,31 @@ public:
         n->ligado = i->ligado.load(); n->ativo = i->ativo; n->compensar = i->compensar; para.inserts.pop_back(); para.inserts.insert (para.inserts.begin() + pos, n); motor.segurar (false); sujo = true; return n;
     }
 
+    // -------- mover e copiar canal --------
+    static bool livre (const Faixa& f) { return f.nome.empty() && f.inserts.empty() && f.envios.empty() && f.entradaL < 0; }
+    // Mover troca so os numeros: a faixa, os plugins e o som continuam os mesmos, sem recarregar nada. Se o destino estiver ocupado, os dois trocam de lugar.
+    bool moverCanal (int a, int b)
+    {
+        auto x = motor.achar (a), y = motor.achar (b); if (! x || ! y || a == b || x->tipo != Tipo::canal || y->tipo != Tipo::canal) return false;
+        auto outro = [a, b] (int i) { return i == a ? b : i == b ? a : i; }; auto naLista = [&] (std::vector<int>& v) { for (int& i : v) i = outro (i); };
+        auto noMapa = [a, b] (auto& mp) { auto na = mp.extract (a), nb = mp.extract (b); if (na) { na.key() = b; mp.insert (std::move (na)); } if (nb) { nb.key() = a; mp.insert (std::move (nb)); } };
+        auto noXml = [&] (J::XmlElement* e) { if (e) for (auto* q : e->getChildWithTagNameIterator ("FAIXA")) q->setAttribute ("id", outro (q->getIntAttribute ("id"))); };
+        std::swap (x->id, y->id); std::iter_swap (std::find (motor.faixas.begin(), motor.faixas.end(), x), std::find (motor.faixas.begin(), motor.faixas.end(), y));
+        noMapa (cores); noMapa (autotrim.med); noMapa (autotrim.desfazer); for (auto& pg : paginas) naLista (pg.ids); for (auto& at : atalhos) if (at.tipo == Atalho::mutar) naLista (at.alvos);
+        for (auto& c : cenas) noXml (c.x.get()); noXml (antesDaCena.get()); if (faixaLimpa) faixaLimpa->setAttribute ("id", outro (faixaLimpa->getIntAttribute ("id")));
+        motor.publicar(); if (! cenas.empty()) salvarCenas(); sujo = true; salvar (false); return true;      // sessao e cenas gravadas juntas
+    }
+    // Copiar: tudo menos a entrada, para o mesmo microfone nao dobrar no P.A. A copia nasce mutada. Devolve os plugins que nao abriram.
+    J::StringArray copiarCanal (int a, int b)
+    {
+        J::StringArray falta; auto x = motor.achar (a), y = motor.achar (b); if (! x || ! y || a == b || x->tipo != Tipo::canal || y->tipo != Tipo::canal) return falta;
+        const int l = y->entradaL, r = y->entradaR; const auto nome = y->nome; resetar (*y); motor.segurar (true); y->mudo = true; y->entradaL = l; y->entradaR = r;
+        y->nome = ! nome.empty() ? nome : x->nome.empty() ? std::string() : x->nome + " 2"; if (cores.count (a)) cores[b] = cores[a]; y->trim = x->trim.load(); y->pan = x->pan.load(); y->fase = x->fase.load(); y->alvoDb = x->alvoDb.load(); y->usarAuto = x->usarAuto.load(); y->dcas = x->dcas.load(); y->fader = x->fader.load();
+        motor.definirSaida (b, x->saida); for (auto& e : x->envios) if (auto n = motor.envio (b, e->destino, true)) { n->nivel = e->nivel.load(); n->pre = e->pre.load(); }
+        for (auto& i : std::vector<std::shared_ptr<Insert>> (x->inserts)) { J::String erro; if (! levarPlugin (i, *x, *y, (int) y->inserts.size(), true, erro)) falta.add (plug (i)->desc.name); }
+        motor.segurar (false); sujo = true; return falta;
+    }
+
     // -------- limpar faixa --------
     std::unique_ptr<J::XmlElement> faixaLimpa;           // para desfazer a ultima limpeza
     void guardarFaixa (const Faixa& f) { for (auto& i : f.inserts) plug (i)->lerEstado(); faixaLimpa.reset(); auto x = paraXml(); for (auto* e : x->getChildWithTagNameIterator ("FAIXA")) if (e->getIntAttribute ("id") == f.id) faixaLimpa = std::make_unique<J::XmlElement> (*e); }
