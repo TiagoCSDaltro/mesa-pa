@@ -2,6 +2,9 @@
 #include "Remoto.h"
 #include <csignal>
 #include <unistd.h>
+#if JUCE_LINUX
+ #include "../testes/PlacaFalsa.h"
+#endif
 
 static J::File executavel() { return J::File::getSpecialLocation (J::File::currentExecutableFile); }
 
@@ -17,7 +20,7 @@ struct App : J::JUCEApplication
                 J::ModalCallbackFunction::create ([] (int r) { if (r) quit(); }));
         }
     };
-    std::unique_ptr<Mesa> mesa; std::unique_ptr<Janela> janela; std::unique_ptr<Remoto> remoto; std::unique_ptr<J::InterProcessLock> unica; std::unique_ptr<J::LookAndFeel> visual; J::File marca;
+    std::unique_ptr<Mesa> mesa; std::unique_ptr<Janela> janela; std::unique_ptr<Remoto> remoto; std::unique_ptr<J::InterProcessLock> unica; std::unique_ptr<J::LookAndFeel> visual;
     int codigo = 0;
 
     const J::String getApplicationName() override { return "Rack Live"; }
@@ -28,14 +31,19 @@ struct App : J::JUCEApplication
     {
         auto a = getCommandLineParameterArray();
         if (a.size() == 4 && a[0] == "--varrer") { varrer (a[1], a[2], J::File (a[3])); return; }
-        if (a.size() == 3 && a[0] == "--vigia")  { vigiar (a[1].getIntValue(), a[2].getIntValue()); return; }
+        if (a.size() >= 2 && a[0] == "--vigia")  { vigiar (a[1].getIntValue()); return; }
 
         unica = std::make_unique<J::InterProcessLock> ("mesa-pa-principal" + J::String (pastaDados().getFullPathName().hashCode()));
         if (! unica->enter (3000)) { quit(); return; }
         Cor::carregar(); visual = std::make_unique<Visu>(); J::LookAndFeel::setDefaultLookAndFeel (visual.get());
-        const int quedas = a.size() >= 2 && a[0] == "--recuperado" ? a[1].getIntValue() : 0;
-        mesa = std::make_unique<Mesa>(); mesa->modoSeguro = quedas >= 3;
-        J::StringArray faltam; if (mesa->arquivo.existsAsFile()) faltam = mesa->abrir (mesa->arquivo);
+        const int quedas = a.size() >= 2 && a[0] == "--recuperado" ? a[1].getIntValue() : 0; const bool teste = a.contains ("--teste") || a.contains ("--teste-mac");
+        if (! teste)      // o vigia comeca antes dos plugins: se um deles derrubar a mesa ao abrir, ela volta sem ele
+        {
+            guarda::comecar (pastaDados()); if (! quedas) guarda::arqQuedas (pastaDados()).deleteFile(); pastaDados().getChildFile ("abrindo").create();
+            J::ChildProcess v; v.start (J::StringArray { executavel().getFullPathName(), "--vigia", J::String (getpid()) }, 0);
+        }
+        mesa = std::make_unique<Mesa>(); mesa->recuperando = quedas > 0; mesa->modoSeguro = quedas > 0 && guarda::modoSeguro (guarda::lerQuedas (pastaDados()));
+        J::StringArray faltam; if (teste) { if (mesa->arquivo.existsAsFile()) faltam = mesa->abrir (mesa->arquivo); } else faltam = mesa->abrirSegura();
        #if JUCE_MAC
         if (a.contains ("--teste-mac")) { codigo = testarMac (*mesa); setApplicationReturnValue (codigo); quit(); return; }
        #endif
@@ -44,17 +52,17 @@ struct App : J::JUCEApplication
         janela = std::make_unique<Janela> (*mesa); auto* tela = dynamic_cast<Tela*> (janela->getContentComponent());
         remoto = std::make_unique<Remoto> (*mesa, *tela); tela->aposNiveis = [this] { remoto->passo(); }; tela->abrirIpad = [this] { return new JanelaSolta ("iPad e celular", new PainelRemoto (*remoto), false); };
 
-        marca = pastaDados().getChildFile ("rodando-" + J::String (getpid())); marca.create();
-        J::ChildProcess v; v.start (J::StringArray { executavel().getFullPathName(), "--vigia", J::String (getpid()), J::String (quedas) }, 0);
-
        #if JUCE_MAC
         J::RuntimePermissions::request (J::RuntimePermissions::recordAudio, [this] (bool) { if (mesa) mesa->abrirPlaca(); });
        #else
+        if (J::SystemStats::getEnvironmentVariable ("MESA_PLACA_FALSA", {}).isNotEmpty()) mesa->placa.addAudioDeviceType (std::make_unique<TipoFalso> (pastaDados().getChildFile ("placa-ligada")));
         mesa->abrirPlaca();
        #endif
-        pastaDados().getChildFile ("abriu-ok").create(); auto voltou = pastaDados().getChildFile ("voltou-versao");
+        pastaDados().getChildFile ("abrindo").deleteFile(); pastaDados().getChildFile ("abriu-ok").create(); auto voltou = pastaDados().getChildFile ("voltou-versao");
         if (voltou.existsAsFile()) { voltou.deleteFile(); tela->avisar (U ("A versão nova não abriu neste Mac. Voltei para a anterior, com sua sessão intacta.")); }
         else if (mesa->modoSeguro) tela->avisar (U ("MODO SEGURO: o programa caiu várias vezes seguidas e abriu sem plugins para o som continuar. Os ajustes estão guardados."));
+        else if (mesa->recado.isNotEmpty()) tela->avisar (mesa->recado.trim());
+        else if (quedas && faltam.size()) tela->avisar (U ("O programa caiu e voltou sozinho. Ficou de fora: ") + faltam.joinIntoString (", ") + U (". O som passa direto e os ajustes estão guardados."));
         else if (quedas) tela->avisar (U ("O programa caiu e voltou sozinho com a última sessão."));
         else if (faltam.size()) tela->avisar (U ("Não carregou: ") + faltam.joinIntoString (", ") + U (". O som passa direto e os ajustes estão guardados."));
     }
@@ -63,7 +71,7 @@ struct App : J::JUCEApplication
     {
         if (janela) if (auto* q = dynamic_cast<Tela*> (janela->getContentComponent())) { q->aposNiveis = nullptr; q->abrirIpad = nullptr; q->jIpad.deleteAndZero(); } remoto.reset();
         if (mesa && ! mesa->modoSeguro && janela) mesa->salvar (true);
-        const bool foiAberto = janela != nullptr; marca.deleteFile(); janela.reset(); mesa.reset(); J::LookAndFeel::setDefaultLookAndFeel (nullptr); visual.reset(); unica.reset();
+        const bool foiAberto = janela != nullptr; guarda::acabar (pastaDados()); janela.reset(); mesa.reset(); J::LookAndFeel::setDefaultLookAndFeel (nullptr); visual.reset(); unica.reset();
         if (foiAberto) Atualizador::acertarNome();
     }
 
@@ -79,26 +87,20 @@ struct App : J::JUCEApplication
         x.writeTo (saida); quit();
     }
     // Processo separado que observa a mesa e a reabre se ela cair.
-    void vigiar (int pid, int quedas)
+    void vigiar (int pid)
     {
        #if JUCE_MAC
         J::Process::setDockIconVisible (false);
        #endif
-        const auto ini = J::Time::getMillisecondCounter(); auto m = pastaDados().getChildFile ("rodando-" + J::String (pid));
-        while (::kill (pid, 0) == 0) J::Thread::sleep (100);
-        if (m.existsAsFile())
+        if (const int n = guarda::vigiar (pastaDados(), pid); n > 0 && n <= 9)
         {
-            m.deleteFile(); const int n = J::Time::getMillisecondCounter() - ini > 60000 ? 1 : quedas + 1;
-            if (n <= 5)
-            {
-                J::ChildProcess c; J::StringArray arg;
-               #if JUCE_MAC
-                arg = { "/usr/bin/open", "-n", J::File::getSpecialLocation (J::File::currentApplicationFile).getFullPathName(), "--args", "--recuperado", J::String (n) };
-               #else
-                arg = { executavel().getFullPathName(), "--recuperado", J::String (n) };
-               #endif
-                c.start (arg, 0); J::Thread::sleep (500);
-            }
+            J::ChildProcess c; J::StringArray arg;
+           #if JUCE_MAC
+            arg = { "/usr/bin/open", "-n", J::File::getSpecialLocation (J::File::currentApplicationFile).getFullPathName(), "--args", "--recuperado", J::String (n) };
+           #else
+            arg = { executavel().getFullPathName(), "--recuperado", J::String (n) };
+           #endif
+            c.start (arg, 0); J::Thread::sleep (500);
         }
         quit();
     }
@@ -120,6 +122,15 @@ static int testarMac (Mesa& m)                                      // roda no M
     { auto& i0 = f->inserts[0]; auto fo = Fotos::arq (plug (i0)->desc); rk->largar(); fo.deleteFile(); t.fotografarEscondido (i0); espera (3000); ok (fo.existsAsFile() && ! t.escondida, "foto escondida, sem abrir na tela"); rk->escolher (f->inserts.back()); espera (400); }
     t.setSize (900, 560); espera (700); if (rk->ed) { ok (rk->ed->zoom() < 1 && rk->area.contains (rk->ed->getBounds()), "janela pequena: encolhe para " + J::String (rk->ed->zoom(), 2)); ok (rk->ed->conferir().isEmpty(), "mouse no zoom: " + rk->ed->conferir()); } t.atualizar(); espera (300); salva ("mac1.jpg");
     auto x = rk->sel; rk->escolher (x); ok (! rk->ed, "clicar de novo fecha"); rk->escolher (x); espera (600); rk->soltar(); espera (600); ok (t.aberto (x.get()) && ! rk->ed, "abrir externo"); espera (500); rk->abriu = 0; rk->escolher (x); ok (! t.aberto (x.get()), "clicar de novo fecha o externo"); espera (200);
+    {   // espelho do iPad: quadro da tela e toque que mexe no plugin, com a tela escondida e com ela no rack
+        t.setSize (1440, 820); auto igual = [&] (std::shared_ptr<Insert> i, const char* onde) { Encaixe::Alvo al; ok (t.espelhar (i, al), J::String ("espelho ") + onde); espera (1200); if (! t.espelhar (i, al)) return; J::MemoryBlock j; int w = 0, h = 0; const auto t0 = J::Time::getMillisecondCounterHiRes(); const bool q = Encaixe::quadro (al, 1200, j, w, h); ok (q && j.getSize() > 2000, "quadro " + J::String (w) + "x" + J::String (h) + ", " + J::String ((int) j.getSize()) + " bytes em " + J::String (J::Time::getMillisecondCounterHiRes() - t0, 1) + " ms");
+            pastaDados().getChildFile ("espelho.jpg").replaceWithData (j.getData(), j.getSize()); auto& ps = plug (i)->inst->getParameters(); std::vector<float> a; for (auto* p : ps) a.push_back (p->getValue()); auto mudou = [&] { int n = 0; for (int k = 0; k < ps.size(); ++k) n += std::abs (ps[k]->getValue() - a[(size_t) k]) > 1e-4f; return n; }; int tentou = 0;
+            for (double y : { .3, .5, .7, .85, .15 }) for (double x : { .15, .3, .5, .7, .85 }) { if (mudou()) break; ++tentou; Encaixe::toque (al, x, y, 0); espera (40); for (int z = 1; z <= 6; ++z) { Encaixe::toque (al, x + .01 * z, y - .025 * z, 1); espera (25); } Encaixe::toque (al, x + .06, y - .15, 2); espera (120); } ok (mudou() > 0, J::String ("toque mexe no plugin ") + onde + ": " + J::String (mudou()) + " controle(s), " + J::String (tentou) + " tentativa(s)"); };
+        auto e1 = f->inserts[0]; rk->largar(); igual (e1, "escondido"); rk->escolher (e1); espera (700); igual (e1, "no rack"); t.fecharEspelho(); ok (J::Process::isForegroundProcess(), "programa na frente (informativo)");
+    }
+    {   // nucleos, com prioridade de audio
+        Equipe eq (m.motor); eq.comecar (Equipe::automatico() ? Equipe::automatico() : 2, 48000, 64, {}); ok (m.motor.ajudantes > 0, "ajudantes: " + J::String (m.motor.ajudantes) + " de " + J::String (Equipe::bons()) + " nucleos"); m.motor.sempre = true; m.motor.preparar (48000, 64); for (int c = 2; c <= 9; ++c) { auto z = m.motor.achar (c); m.motor.definirEntrada (*z, 0); J::String e; m.inserir (*z, plug (f->inserts.back())->desc, nullptr, e); } m.motor.definirEntrada (*f, 0); std::vector<float> in (64, .01f), o1 (64), o2 (64); const float* es[1] { in.data() }; float* ss[2] { o1.data(), o2.data() }; auto mede = [&] { for (int b = 0; b < 500; ++b) m.motor.processar (es, 1, ss, 2, 64); const auto t0 = J::Time::getMillisecondCounterHiRes(); for (int b = 0; b < 4000; ++b) m.motor.processar (es, 1, ss, 2, 64); return (J::Time::getMillisecondCounterHiRes() - t0) / 4000 * 1000; }; const double varios = mede(); const bool dv = m.motor.dividindo(); eq.parar(); const double um = mede(); ok (dv && std::isfinite (o1[0]), "9 canais com plugin: 1 nucleo " + J::String (um, 0) + " us, varios " + J::String (varios, 0) + " us por bloco de 1333"); m.motor.sempre = false;
+    }
     t.setSize (1440, 820); rk->escolher (f->inserts[0]); espera (900); t.atualizar(); salva ("mac2.jpg"); t.removeFromDesktop(); printf ("%d falha(s)\n", ruins); return ruins;
 }
 #endif
@@ -148,6 +159,7 @@ static void montarExemplo (Mesa& m)      // so para os testes
         m.paginas = { { "Bateria", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 101, 103, 102, 203, 204 } }, { "Banda", { 17, 18, 19, 20, 21, 22, 104, 105, 106, 107, 108 } }, { "Vozes", { 33, 34, 35, 36, 37, 109, 110, 201, 202 } }, { "Show", { 401, 402, 403, 404, 405, 102, 104, 106, 107, 109, 37, 201, 202 } } };
     }
 
+static void consoleParaSeguro (Mesa& m, const J::PluginDescription& d) { m.consoleNovo(); J::String e; m.inserir (*m.motor.achar (103), d, nullptr, e); m.salvar (true); }
 int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Rack Live" --teste
 {
     int ruins = 0; auto ok = [&] (bool c, const char* t) { printf ("%s  %s\n", c ? "ok   " : "FALHA", t); if (! c) ruins++; };
@@ -201,6 +213,7 @@ int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Rack Live" --t
         { auto arq = pastaDados().getChildFile ("Louvor.mesacena"), tds = pastaDados().getChildFile ("todas.mesacena"), lixo = pastaDados().getChildFile ("lixo.mesacena"); lixo.replaceWithText ("oi"); ok (m.exportarCenas (arq, 0) && m.exportarCenas (tds), "cena vai para arquivo"); const float antesF = ac (33)->fader; ok (m.importarCenas (arq) == 1 && m.cenas.size() == 3 && m.cenas[2].nome == "Louvor (2)" && ac (33)->fader == antesF, "cena volta do arquivo sem mexer no som"); ac (33)->fader = .9f; m.carregarCena (2); ok (ac (33)->fader == .5f && std::abs (valor (a) - .2f) < .01f, "cena do arquivo carrega certo"); ok (m.importarCenas (lixo) == -1 && m.importarCenas (tds) == 2 && m.cenas.size() == 5, "arquivo errado e recusado; varias cenas de uma vez"); m.cenas.resize (2); m.cenaAtual = 0; m.salvarCenas(); }
         auto& at = m.atalhos[0]; at.tipo = Atalho::plugins; at.alvos = { a->uid, b->uid }; at.nome = "Afinador"; at.tecla = { 65, 0, "A" }; m.atalhos[1].tipo = Atalho::mutar; m.atalhos[1].alvos = { 201, 202 }; m.atalhos[1].nome = "Reverb voz"; m.atalhos[2].tipo = Atalho::tap; m.atalhos[3].tipo = Atalho::cena; m.atalhos[3].valor = 1; m.atalhos[4].tipo = Atalho::proxima; m.atalhos[4].tecla = { 100, 0, "F5" }; m.atalhos[0].cor = J::Colour (0xff8a5cc7); m.atalhos[0].temCor = true;
         m.pagina = 10; Tela t (m); t.setSize (1440, 880); ok (t.tecla ({ 65, 0, "A" }, false) && ! a->ligado && ! b->ligado && c->ligado, "tecla desliga o grupo de plugins, e so ele"); t.tecla ({ 65, 0, "A" }, true); ok (! a->ligado, "segurar a tecla nao repete"); t.tecla ({ 65, 0, "A" }, false); ok (a->ligado && b->ligado && m.aceso (at), "tecla liga de volta"); ok (! t.tecla ({ 66, 0, "B" }, false), "tecla sem atalho nao faz nada");
+        { auto& mi = m.midi; auto msg = [&] (int tp, int n2, float v) { mi.receber ({ tp, 1, n2, v }); }; mi.aprender = std::make_unique<Midi::Mapa>(); mi.aprender->alvo = Midi::fader; mi.aprender->id = 34; msg (Midi::cc, 7, .5f); ok (! mi.aprender && mi.mapas.size() == 1, "MIDI: aprende o fader"); ac (34)->fader = ganho (0); const float f0 = ac (34)->fader; msg (Midi::cc, 7, .2f); ok (ac (34)->fader == f0, "MIDI: fader fisico longe nao da pulo"); msg (Midi::cc, 7, .76f); msg (Midi::cc, 7, .5f); ok (std::abs (dbParaFader (emDb (ac (34)->fader)) - .5) < .01, "MIDI: cruzou, assumiu"); mi.aprender = std::make_unique<Midi::Mapa>(); mi.aprender->alvo = Midi::atalho; mi.aprender->id = 1; msg (Midi::nota, 60, 1); msg (Midi::nota, 60, 1); ok (ac (201)->mudo, "MIDI: nota aciona atalho"); msg (Midi::nota, 60, 1); mi.cenaPorPrograma = true; msg (Midi::programa, 1, 1); ok (m.cenaAtual == 1, "MIDI: Program Change carrega cena"); mi.mapas.clear(); mi.cenaPorPrograma = false; }
         t.executar (1); ok (ac (201)->mudo && ac (202)->mudo && m.aceso (m.atalhos[1]), "atalho muta o reverb da voz"); t.executar (3); ok (m.cenaAtual == 1, "atalho carrega cena"); t.executar (1); m.toques.clear(); for (J::uint32 k = 0; k < 5; ++k) m.tocarTempo (1000 + k * 500); ok (m.relogio.bpm == 120.0, "TAP: 500 ms = 120 BPM");
         m.salvar (true); auto x1 = m.paraXml (true)->toString(); m.abrir (m.arquivo); ok (x1 == m.paraXml (true)->toString() && m.cenas.size() == 2 && m.insertsDe (m.atalhos[0]).size() == 2, "cenas e atalhos voltam ao reabrir"); a = ac (33)->inserts[0];
         {   // mute dos DCAs e contagem de falhas
@@ -209,7 +222,7 @@ int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Rack Live" --t
             m.lerFalhas (1424, 1000); ok (m.falhasTotal() == 1424 && m.falhasNoMinuto() == 1424, "falhas contadas"); m.lerFalhas (1424, 70000); ok (m.falhasTotal() == 1424 && m.falhasNoMinuto() == 0, "falha antiga sai do ultimo minuto"); m.zerarFalhas(); m.lerFalhas (1427, 71000); ok (m.falhasTotal() == 3 && m.falhasNoMinuto() == 3, "zerar contagem"); m.lerFalhas (0, 72000); ok (m.falhasTotal() == 0, "trocar de placa recomeca a conta"); m.motor.dca[0]->mudo = true;
         }
         {   // solo
-            t.solar (ac (33), false); ok (ac (33)->solo && m.motor.temSolo() && ac (1)->principal->corta && ! ac (33)->principal->corta, "botao de solo"); t.solar (ac (34), true); ok (! ac (33)->solo && ac (34)->solo, "Option: so este"); ok (! m.paraXml()->toString().contains ("solo"), "solo nao e salvo"); t.bSolo.onClick(); ok (! m.motor.temSolo() && ! ac (1)->principal->corta, "botao SOLO do alto tira todos");
+            t.solar (ac (33), false); ok (! ac (33)->solo && ! m.motor.temSolo(), "primeiro solo pergunta onde sair, sem calar o P.A."); m.soloPA = true; t.solar (ac (33), false); ok (ac (33)->solo && m.motor.temSolo() && ac (1)->principal->corta && ! ac (33)->principal->corta, "botao de solo"); t.solar (ac (34), true); ok (! ac (33)->solo && ac (34)->solo, "Option: so este"); ok (! m.paraXml()->toString().contains ("solo"), "solo nao e salvo"); t.bSolo.onClick(); ok (! m.motor.temSolo() && ! ac (1)->principal->corta, "botao SOLO do alto tira todos");
         }
         {   // tom do afinador e vinculo
             b = ac (34)->inserts[0]; c = ac (1)->inserts[0];
@@ -245,7 +258,7 @@ int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Rack Live" --t
             m.pagina = 8; t.refazer(); espera (80); while (ac (2)->inserts.size() < 8) m.inserir (*ac (2), d, nullptr, er2); t.textos(); leva (3, 0, 2, 3, false); ok (ac (3)->inserts.size() == 1 && ac (2)->inserts.size() == 8, "canal cheio recusa e nada se perde"); ac (2)->inserts.clear(); ac (3)->inserts.clear(); m.atalhos[5] = {}; m.motor.publicar(); t.removeFromDesktop(); m.pagina = 10; t.refazer();
         }
         auto foto = [&] (const char* n) { t.addToDesktop (0); t.setTopLeftPosition (0, 0); t.setVisible (true); J::MessageManager::getInstance()->runDispatchLoopUntil (500); if (J::SystemStats::getEnvironmentVariable ("FOTO", {}).isNotEmpty()) { J::ChildProcess q; q.start ("import -window root /tmp/" + J::String (n) + ".png"); q.waitForProcessToFinish (5000); } };
-        t.refazer(); foto ("f_zero"); { Remoto re (m, t); re.porta = 8099; re.senha = "123456"; re.por (true); ok (re.erro.isEmpty(), "rede liga"); { Rede outra; ok (outra.ligar (8099, "1", "2").isNotEmpty(), "porta em uso avisa em vez de travar"); } JanelaSolta q ("iPad e celular", new PainelRemoto (re), false); foto ("f_ipad"); re.por (false); ok (! re.rede.ligada(), "rede desliga"); } t.escolherDestino (33, false); foto ("f_mover"); t.jDest.deleteAndZero(); t.irVista (4); foto ("f_ajustes2"); t.irVista (0); t.solar (ac (33), false); foto ("f_solo"); t.bSolo.onClick(); foto ("f_mesa"); t.irVista (2); foto ("f_cenas"); t.irVista (3); foto ("f_rotas"); t.irVista (4); foto ("f_ajustes"); t.irVista (0); t.editarAtalho (0); foto ("f_atalho"); t.jAtalho.deleteAndZero(); { const int vs[] { 1, 3, 5, 8, 10, 12, 0 }; for (int k = 0; k < 7; ++k) { auto& q = m.atalhos[(size_t) (9 + k)]; q.tipo = Atalho::tom; q.valor = vs[k]; } std::vector<int> us; for (auto& o : m.osIguais (ac (33)->inserts[0])) us.push_back (o->uid); m.vincular (ac (33)->inserts[0], us); t.executar (13); t.textos(); t.editarAtalho (13); foto ("f_tom"); t.jAtalho.deleteAndZero(); m.vincular (ac (33)->inserts[0], {}); for (int k = 9; k < 16; ++k) m.atalhos[(size_t) k] = {}; } m.fal.visto = 1424; m.fal.teve = true; { JanelaSolta q ("Falhas", new PainelFalhas (m), false); foto ("f_falhas"); } m.fal = {}; m.motor.dca[0]->mudo = false;
+        t.refazer(); foto ("f_zero"); { Remoto re (m, t); re.porta = 8099; re.senha = "123456"; re.por (true); ok (re.erro.isEmpty(), "rede liga"); { Rede outra; ok (outra.ligar (8099, "1", "2").isNotEmpty(), "porta em uso avisa em vez de travar"); } JanelaSolta q ("iPad e celular", new PainelRemoto (re), false); foto ("f_ipad"); re.por (false); ok (! re.rede.ligada(), "rede desliga"); } t.abrirBasico (33); ac (33)->basico.por (Basico::hpf, 1); ac (33)->basico.por (Basico::eq, 1); ac (33)->basico.por (Basico::g2, -5); ac (33)->basico.por (Basico::g4, 4); ac (33)->basico.por (Basico::comp, 1); foto ("f_basico"); ac (33)->basico.zerar(); t.fecharCanal(); t.porEnvio (201); foto ("f_envio"); t.porEnvio (-1); t.abrirGravador(); foto ("f_gravador"); t.jGrav.deleteAndZero(); t.escolherDestino (33, false); foto ("f_mover"); t.jDest.deleteAndZero(); t.irVista (4); foto ("f_ajustes2"); t.irVista (0); t.solar (ac (33), false); foto ("f_solo"); t.bSolo.onClick(); foto ("f_mesa"); t.irVista (2); foto ("f_cenas"); t.irVista (3); foto ("f_rotas"); t.irVista (4); foto ("f_ajustes"); t.irVista (0); t.editarAtalho (0); foto ("f_atalho"); t.jAtalho.deleteAndZero(); { const int vs[] { 1, 3, 5, 8, 10, 12, 0 }; for (int k = 0; k < 7; ++k) { auto& q = m.atalhos[(size_t) (9 + k)]; q.tipo = Atalho::tom; q.valor = vs[k]; } std::vector<int> us; for (auto& o : m.osIguais (ac (33)->inserts[0])) us.push_back (o->uid); m.vincular (ac (33)->inserts[0], us); t.executar (13); t.textos(); t.editarAtalho (13); foto ("f_tom"); t.jAtalho.deleteAndZero(); m.vincular (ac (33)->inserts[0], {}); for (int k = 9; k < 16; ++k) m.atalhos[(size_t) k] = {}; } m.fal.visto = 1424; m.fal.teve = true; { JanelaSolta q ("Falhas", new PainelFalhas (m), false); foto ("f_falhas"); } m.fal = {}; m.motor.dca[0]->mudo = false;
         ac (33)->envios[0]->nivel = .4f; const auto nome = ac (33)->nome; t.limparFaixa (33, true); ok (ac (33)->nome.empty() && ac (33)->inserts.empty() && ac (33)->envios.empty() && ! m.cores.count (33) && ac (33)->entradaL < 0 && rotulo (*ac (33)) == "33", "resetar canal volta so com o numero"); t.desfazerLimpeza(); ok (ac (33)->nome == nome && ac (33)->inserts.size() == 1 && ac (33)->envios.size() == 2 && ac (33)->saida == 109 && m.insertsDe (m.atalhos[0]).size() == 2, "desfazer traz nome, plugins, envios e atalho de volta"); t.limparFaixa (33, false); ok (ac (33)->inserts.empty() && ac (33)->nome == nome, "apagar so os plugins mantem o resto"); t.desfazerLimpeza();
         m.pagina = 0; t.refazer(); J::MessageManager::getInstance()->runDispatchLoopUntil (100); auto digita = [&] (int id, const char* s2, int c) { auto* fu = t.faixaNaTela (id); if (! fu || ! fu->campo) return false; fu->campo->setText (s2, false); fu->campo->acabar (c); J::MessageManager::getInstance()->runDispatchLoopUntil (120); return true; }; t.faixaNaTela (15)->editarNome(); bool okn = digita (15, "Quinze", 1); okn &= digita (16, "Dezesseis", 1); okn &= m.pagina == 1 && digita (17, "Dezessete", -1); okn &= m.pagina == 0 && digita (16, "x", 9); ok (okn && ac (15)->nome == "Quinze" && ac (16)->nome == "Dezesseis" && ac (17)->nome == "Dezessete", "Tab passa de nome em nome, inclusive para a proxima pagina"); t.removeFromDesktop();
     }
@@ -271,11 +284,29 @@ int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Rack Live" --t
     { Tela t (m); t.setSize (1440, 880); auto foto = [&] (J::Component& c, const char* n) { auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 1.f); auto f = pastaDados().getChildFile (n); f.deleteFile(); J::FileOutputStream o (f); J::PNGImageFormat().writeImageToStream (img, o); };
       for (int p : { 8, 11, 7, 1, 4 }) { m.pagina = p; t.refazer(); for (int i = 0; i < 12; ++i) { roda (4); t.atualizar(); } foto (t, ("tela" + J::String (p) + ".png").toRawUTF8()); }
       PainelEnvios pe (m, ac (2)); foto (pe, "envios.png"); PainelAuto pa (m, [] {}); foto (pa, "auto.png"); m.pagina = 8; { auto f = m.motor.achar (1); auto d = f->inserts[0]->proc.get(); (void) d; J::String er; auto k = m.inserir (*f, plug (f->inserts[0])->desc, nullptr, er); k->compensar = false; auto z = m.inserir (*f, plug (f->inserts[0])->desc, nullptr, er); z->ativo = false; m.motor.publicar(); t.tema (Cor::baseEscuro); t.abrirCanal (1); J::MessageManager::getInstance()->runDispatchLoopUntil (150); for (int i = 0; i < 12; ++i) { roda (20); t.atualizar(); } auto& rk = *t.rack(); { const auto w0 = rk.ed->editor()->getWidth(), h0 = rk.ed->editor()->getHeight(); rk.ed->editor()->setResizeLimits (10, 10, 4000, 4000); rk.ed->editor()->setSize (2400, 1900); ok (rk.ed && rk.area.contains (rk.ed->getBounds()) && rk.ed->zoom() < .6, "plugin maior que a tela encolhe e fica no rack"); rk.ed->editor()->setSize (w0, h0); } ok (rk.ed && rk.sel == f->inserts[0] && rk.area.contains (rk.ed->getBounds()), "rack abre o plugin dentro da mesa"); rk.escolher (k); for (int i = 0; i < 12; ++i) { roda (20); t.atualizar(); } foto (t, "canal.png");
-      { auto* pp = plug (k)->inst->getParameters()[0]; pp->setValue (.2f); roda (4); rk.bAB.onClick(); roda (4); pp->setValue (.8f); roda (4); rk.bAB.onClick(); roda (4); const float va = pp->getValue(); rk.bAB.onClick(); roda (4); const float vb = pp->getValue(); printf ("va %f vb %f sel %d k %d\n", va, vb, rk.sel ? rk.sel->uid : -1, k->uid); ok (std::abs (va - .2f) < .01f && std::abs (vb - .8f) < .01f, "comparacao A/B guarda os dois ajustes"); rk.bAB.onClick(); roda (4); rk.bCop.onClick(); rk.escolher (f->inserts[0]); rk.bCol.onClick(); ok (std::abs (plug (f->inserts[0])->inst->getParameters()[0]->getValue() - .2f) < .01f, "copiar e colar ajuste entre plugins iguais");
+      { auto* pp = plug (k)->inst->getParameters()[0]; pp->setValue (.2f); roda (4); rk.bAB.onClick(); roda (4); pp->setValue (.8f); roda (4); rk.bAB.onClick(); roda (4); const float va = pp->getValue(); rk.bAB.onClick(); roda (4); const float vb = pp->getValue(); printf ("va %f vb %f sel %d k %d\n", va, vb, rk.sel ? rk.sel->uid.load() : -1, k->uid.load()); ok (std::abs (va - .2f) < .01f && std::abs (vb - .8f) < .01f, "comparacao A/B guarda os dois ajustes"); rk.bAB.onClick(); roda (4); rk.bCop.onClick(); rk.escolher (f->inserts[0]); rk.bCol.onClick(); ok (std::abs (plug (f->inserts[0])->inst->getParameters()[0]->getValue() - .2f) < .01f, "copiar e colar ajuste entre plugins iguais");
         auto x0 = f->inserts[0]; rk.mover (0, 2); ok (f->inserts[2] == x0 && f->inserts[0] == k && rk.sel == x0 && rk.ed, "arrastar muda a ordem sem fechar o plugin"); rk.mover (2, 0); rk.soltar(); ok (! rk.ed && t.aberto (x0.get()), "abre em janela separada"); rk.escolher (k); rk.escolher (x0); ok (rk.ed && ! t.aberto (x0.get()), "volta para dentro da mesa"); rk.abriu = 0; rk.escolher (x0); ok (! rk.ed && ! rk.sel, "clicar de novo fecha o plugin"); rk.escolher (x0); rk.escolher (x0); ok (rk.ed != nullptr, "clique duplo nao fecha sem querer"); { auto fx = f; t.fecharCanal(); J::MessageManager::getInstance()->runDispatchLoopUntil (120); t.alternarPlugin (fx, k); J::MessageManager::getInstance()->runDispatchLoopUntil (200); ok (t.rack() && t.rack()->sel == k && ! t.aberto (k.get()), "clicar no plugin pela mesa abre no rack"); t.rack()->escolher (x0); } } PainelLatencia pl (m, [] (int) {}); foto (pl, "latencia.png"); auto a = m.paraXml()->toString(); ok (a.contains ("comp=\"0\"") && a.contains ("ativo=\"0\""), "compensacao e inativo ficam na sessao"); m.motor.tirarInsert (*f, k); m.motor.tirarInsert (*f, z); if (J::SystemStats::getEnvironmentVariable ("FOTO", {}).isNotEmpty()) { t.addToDesktop (0); t.setTopLeftPosition (0, 0); t.setVisible (true); t.abrirCanal (1); J::MessageManager::getInstance()->runDispatchLoopUntil (1500); J::ChildProcess c; c.start ("import -window root /tmp/real.png"); c.waitForProcessToFinish (5000); t.removeFromDesktop(); }
       t.fecharCanal(); J::MessageManager::getInstance()->runDispatchLoopUntil (100); } t.tema (Cor::baseEscuro); for (int i = 0; i < 12; ++i) { roda (4); t.atualizar(); } foto (t, "escuro.png"); PainelAuto pb (m, [] {}); foto (pb, "auto-escuro.png"); t.tema (Cor::baseClaro); }
     for (int i = 0; i < 400; ++i) { auto f = m.motor.faixas[(size_t) r.nextInt ((int) m.motor.faixas.size())]; m.motor.definirSaida (f->id, 101 + r.nextInt (16)); roda (1); } ok (std::isfinite (S[0][0]), "troca de rotas com plugin rodando");
-    m.modoSeguro = true; faltam = m.abrir (m.arquivo); if (m.lista.getNumTypes()) { auto e = plug (m.motor.achar (103)->inserts[0])->estado; ok (faltam.size() == 2 && e.getSize() > 0, "modo seguro abre sem plugin e guarda o ajuste"); }
+    m.arquivo.copyFileTo (pastaDados().getChildFile ("ipad.xml"));
+    if (m.lista.getNumTypes())      // side chain, mono, desfazer, sessao com defeito e sessao para o teste de quedas
+    {
+        auto d = m.lista.getTypes()[0]; m.consoleNovo(); m.motor.preparar (48000, 64); auto c1 = ac (1), c2 = ac (2); for (auto& f : { c1, c2 }) { m.motor.definirEntrada (*f, f->id - 1); f->fader = 1.f; } c1->nome = "Bumbo"; c2->nome = "Voz"; auto a = m.inserir (*c1, d, nullptr, erro), b = m.inserir (*c2, d, nullptr, erro);
+        ok (plug (a)->aceitaChave() && m.porChave (*c1, a, 2) && a->chave == 2 && plug (a)->usaChave(), "side chain ligado no plugin"); roda (20); ok (! a->falhou && ! m.porChave (*c1, a, 0), "toca com side chain; P.A. nao pode ser chave"); m.salvar (true); auto x = m.paraXml()->toString(); m.abrir (m.arquivo); c1 = ac (1); c2 = ac (2); a = c1->inserts[0]; b = c2->inserts[0]; ok (x == m.paraXml()->toString() && a->chave == 2 && plug (a)->usaChave(), "side chain volta ao reabrir");
+        m.moverCanal (2, 5); ok (a->chave == 5, "chave acompanha o canal movido"); m.moverCanal (5, 2); m.porMono (*c1, true); ok (plug (a)->querMono && plug (a)->usaChave(), "canal mono"); roda (20); m.porMono (*c1, false); m.porChave (*c1, a, -1); ok (! plug (a)->usaChave(), "side chain desligado");
+        m.fotografar(); m.hist.clear(); const auto x0 = m.paraXml()->toString(); auto inst = plug (a)->inst.get(); c1->fader = .3f; c1->basico.por (Basico::hpf, 1); m.fotografar(); const auto x1 = m.paraXml()->toString(); m.motor.tirarInsert (*c1, a); m.excluir (7); m.fotografar();
+        ok (m.desfazer() && ac (1)->inserts.size() == 1 && m.existe (7) && m.paraXml()->toString() == x1, "desfazer devolve plugin tirado e canal excluido"); ok (m.desfazer() && std::abs (ac (1)->fader - 1.f) < 1e-6f && ! ac (1)->basico.algum() && m.paraXml()->toString() == x0, "desfazer fader e corte de graves"); ok (! m.desfazer(), "nada mais para desfazer"); ok (m.refazerPasso() && std::abs (ac (1)->fader - .3f) < 1e-6f, "refazer"); (void) inst; { auto i1 = ac (2)->inserts[0]; m.refazerPasso(); m.desfazer(); ok (ac (2)->inserts[0] == i1, "desfazer nao recarrega o plugin que nao mudou"); } while (m.desfazer()) {}
+        { m.gravarCena (-1, "Escopo"); auto& P = *m.motor.master; auto& D = *m.motor.dca[0]; P.fader = .2f; D.fader = .2f; D.mudo = true; ac (1)->fader = .2f; ac (1)->mudo = true; m.carregarCena ((int) m.cenas.size() - 1); ok (P.fader == .2f && D.fader == .2f && D.mudo && ac (1)->fader == 1.f && ! ac (1)->mudo, "cena nao mexe no P.A. nem nos DCAs"); m.cenas.back().escopo = Escopo::fader | Escopo::saidas; ac (1)->fader = .2f; ac (1)->mudo = true; m.carregarCena ((int) m.cenas.size() - 1); ok (P.fader == 1.f && D.fader == .2f && ac (1)->fader == 1.f && ac (1)->mudo, "escopo: so faders, com o P.A."); ac (1)->mudo = false; P.fader = D.fader = 1.f; D.mudo = false; auto i1 = ac (1)->inserts[0]; i1->protegido = true; i1->ligado = false; m.cenas.back().escopo = Escopo::padrao; m.carregarCena ((int) m.cenas.size() - 1); ok (! i1->ligado, "plugin protegido fica fora da cena"); i1->protegido = false; i1->ligado = true; m.cenas.clear(); m.salvarCenas(); }
+        plug (ac (1)->inserts[0])->inst->getParameters()[0]->setValueNotifyingHost (1.f); roda (40); const auto t9 = J::Time::getMillisecondCounter(); ok (plug (ac (1)->inserts[0])->naHora (t9 + 2000) && plug (ac (1)->inserts[0])->lerEstado() && ! plug (ac (1)->inserts[0])->naHora (t9 + 2000), "mexer no plugin avisa a mesa para guardar"); gravarSeguro (*m.paraXml(), pastaDados().getChildFile ("ma.xml"));
+        m.salvar (true); m.salvar (true); const auto boa = m.paraXml()->toString(); m.arquivo.replaceWithText (boa.substring (0, boa.length() / 2)); { Mesa m2; m2.abrirSegura(); printf ("       %s | igual %d\n", m2.recado.toRawUTF8(), (int) (m2.paraXml()->toString() == boa)); if (m2.paraXml()->toString() != boa) { J::File ("/tmp/a1.xml").replaceWithText (boa); J::File ("/tmp/a2.xml").replaceWithText (m2.paraXml()->toString()); } ok (m2.recado.isNotEmpty() && pastaDados().findChildFiles (J::File::findFiles, false, "sessao-com-defeito*").size() == 1 && Mesa::valida (m2.arquivo), "sessao com defeito: abre a copia boa e guarda a ruim"); }
+        {   // gravar e tocar de volta
+            auto gp = std::make_unique<Gravador>(); auto& g = *gp; auto pasta = pastaDados().getChildFile ("grav"); pasta.deleteRecursively(); g.taxa (48000); ok (g.gravar (pasta, { { 0, "Bumbo" }, { 4, "Voz/1" } }, true).isEmpty() && g.gravando(), "comeca a gravar"); std::vector<float> a1 (64), a2 (64), z1 (64); const float* e[8]; J::int64 k = 0; const int nb = 6000;
+            for (int b = 0; b < nb; ++b) { for (int i = 0; i < 64; ++i, ++k) { a1[(size_t) i] = (float) (k % 1000) / 2000.f; a2[(size_t) i] = -(float) (k % 700) / 1400.f; } for (auto& q : e) q = z1.data(); e[0] = a1.data(); e[4] = a2.data(); g.antes (e, 8, 64); g.depois (a2.data(), a1.data(), 64); if (b % 200 == 0) J::Thread::sleep (5); } g.parar(); auto fs = pasta.findChildFiles (J::File::findFiles, false, "*.wav"); ok (fs.size() == 4 && g.perdidos() == 0 && ! g.discoFalhou(), "4 arquivos, sem perder nada");
+            ok (g.tocar (pasta, false).isEmpty() && std::abs (g.duracao() - nb * 64 / 48000.0) < .01, "abre a gravacao"); int maus = 0; k = 0; for (int b = 0; b < nb; ++b) { for (auto& q : e) q = z1.data(); g.antes (e, 8, 64); for (int i = 0; i < 64; ++i, ++k) maus += std::abs (e[0][i] - (float) (k % 1000) / 2000.f) > 1e-5f || std::abs (e[4][i] + (float) (k % 700) / 1400.f) > 1e-5f || e[1] != z1.data(); if (b % 50 == 0) J::Thread::sleep (3); } ok (maus == 0, "toca de volta identico, na entrada certa"); J::Thread::sleep (100); ok (g.terminou(), "avisa quando acaba"); g.pararToque(); for (auto& q : e) q = a1.data(); g.antes (e, 8, 64); ok (e[0] == a1.data(), "parou: a entrada da placa volta"); ok (g.tocar (pastaDados(), false).isNotEmpty(), "pasta sem gravacao e recusada");
+        }
+        ok (Mesa::copias().size() >= 1, "copia datada da sessao"); consoleParaSeguro (m, d);
+    }
+    m.modoSeguro = true; faltam = m.abrir (m.arquivo); if (m.lista.getNumTypes()) { auto e = plug (m.motor.achar (103)->inserts[0])->estado; ok (faltam.size() == 1 && e.getSize() > 0, "modo seguro abre sem plugin e guarda o ajuste"); }
     printf ("%d falha(s)\n", ruins); return ruins;
 }
 START_JUCE_APPLICATION (App)

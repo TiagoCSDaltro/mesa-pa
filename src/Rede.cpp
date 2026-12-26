@@ -81,7 +81,8 @@ void Rede::run()
         cs.erase (std::remove_if (cs.begin(), cs.end(), [] (auto& c) { if (! c->fim || ! c->out.empty()) return false; ::close (c->fd); return true; }), cs.end());
         if (ps[0].revents) for (;;)
         {
-            sockaddr_in a {}; socklen_t n = sizeof (a); const int f = accept (ouve, (sockaddr*) &a, &n); if (f < 0) break; if (cs.size() >= 24 || ! daqui (ntohl (a.sin_addr.s_addr))) { ::close (f); continue; }
+            sockaddr_in a {}; socklen_t n = sizeof (a); const int f = accept (ouve, (sockaddr*) &a, &n); if (f < 0) break; if (cs.size() >= 24) { size_t v = cs.size(); for (size_t z = 0; z < cs.size(); ++z) if (! cs[z]->entrou && (v == cs.size() || cs[z]->t0 < cs[v]->t0)) v = z; if (v < cs.size()) { cs[v]->fim = true; cs[v]->out.clear(); } }      // quem nao deu a senha nao tira o lugar do iPad
+            if (cs.size() >= 48 || ! daqui (ntohl (a.sin_addr.s_addr))) { ::close (f); continue; }
             soltarNoExec (f); int um = 1; setsockopt (f, IPPROTO_TCP, TCP_NODELAY, &um, sizeof (um)); auto c = std::make_unique<Cliente>(); c->fd = f; c->id = proximo++; c->t0 = c->visto = t; char q[64] {}; inet_ntop (AF_INET, &a.sin_addr, q, sizeof (q)); c->ip = q; cs.push_back (std::move (c));
         }
         std::lock_guard<std::mutex> g (trava); lista.clear(); for (auto& c : cs) if (c->entrou && ! c->fim) lista.push_back ({ c->id, c->ip });

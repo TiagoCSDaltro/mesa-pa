@@ -5,7 +5,7 @@
 struct Remoto : J::AsyncUpdater
 {
     Mesa& m; Tela& t; Rede rede; bool ligado = false; int porta = 8090; J::String senha, chave, erro; std::map<int, std::vector<int>> vendo; std::map<int, int> vez; std::map<int, std::array<float, 2>> pico; std::map<int, J::String> ant; J::String mesa, geral; int conta = 0;
-    struct Aberto { int faixa = -1, uid = 0; J::String rack, rota, cpu; std::vector<std::pair<int, float>> ps; }; std::map<int, Aberto> abertos;      // o canal e o plugin que cada aparelho esta vendo
+    struct Aberto { bool espelho = false, pronto = true; J::uint32 tQuadro = 0, tToque = 0; J::int64 soma = 0; int destino = -1; J::String bas, ext; std::map<int, J::String> evs; int faixa = -1, uid = 0; J::String rack, rota, cpu; std::vector<std::pair<int, float>> ps; }; std::map<int, Aberto> abertos;      // o canal e o plugin que cada aparelho esta vendo
     std::map<J::String, J::PluginDescription> porId; std::map<J::String, J::String> fotos;
     std::map<J::String, std::set<int>> favs; static J::File arqFavs() { return pastaDados().getChildFile ("principais.xml"); }                                        // controles marcados com estrela, por plugin
     void guardarFavs() { J::XmlElement x ("PRINCIPAIS"); for (auto& [n, v] : favs) if (! v.empty()) { auto* e = x.createNewChildElement ("PLUGIN"); e->setAttribute ("id", n); J::StringArray s; for (int k : v) s.add (J::String (k)); e->setAttribute ("ps", s.joinIntoString (" ")); } gravarSeguro (x, arqFavs()); }
@@ -32,8 +32,8 @@ struct Remoto : J::AsyncUpdater
             else if (o == "ver") { auto& l = vendo[p.cliente]; l.clear(); if (auto* a = d["ids"].getArray()) for (auto& x : *a) if (l.size() < 80) l.push_back ((int) x); vez[p.cliente] = (int) d["k"]; }
             else if (o == "fader" && f && std::isfinite (v)) { f->fader = ganho (faderParaDb (J::jlimit (0.0, 1.0, v))); m.sujo = true; mexidas.insert (i); }
             else if (o == "mudo" && f) { f->mudo = (bool) d["v"]; m.sujo = true; tudo = true; }
-            else if (o == "solo" && f && f->tipo != Tipo::master && f->tipo != Tipo::matriz) { if (f->solo != (bool) d["v"]) t.solar (f, false); }
-            else if (o == "canal") { auto& a = abertos[p.cliente]; a = {}; if (f && f->tipo != Tipo::dca) { a.faixa = i; a.rack = contarCanal (*f); a.rota = contarRota (*f); a.cpu.clear(); rede.mandar (p.cliente, a.rack); rede.mandar (p.cliente, a.rota); } }
+            else if (o == "solo" && f && f->tipo != Tipo::master && f->tipo != Tipo::matriz) { if ((bool) d["v"] && ! t.podeSolar()) aviso (p.cliente, U ("Escolha no Mac onde o solo sai: botão direito no SOLO do alto. Assim ninguém cala o P.A. sem querer.")); else if (f->solo != (bool) d["v"]) t.solar (f, false); }
+            else if (o == "canal") { auto& a = abertos[p.cliente]; { const int de = a.destino; auto ev = a.evs; a = {}; a.destino = de; a.evs = ev; } if (f && f->tipo != Tipo::dca) { a.faixa = i; a.rack = contarCanal (*f); a.rota = contarRota (*f); a.cpu.clear(); a.bas = contarBasico (*f); a.ext = contarExtra (*f); rede.mandar (p.cliente, a.rack); rede.mandar (p.cliente, a.rota); rede.mandar (p.cliente, a.ext); rede.mandar (p.cliente, a.bas); } }
             else if (o == "ent" && f && f->tipo == Tipo::canal && d["l"].isInt() && d["r"].isInt()) { const int l = d["l"], q = d["r"], n = nomes (true).size(); if (l >= -1 && q >= -1 && l < n && q < n && ! (l < 0 && q >= 0)) { m.motor.definirEntrada (*f, l, q); m.sujo = true; tudo = true; } }
             else if (o == "sai" && f && d["v"].isInt()) { if ((f->tipo == Tipo::canal || f->tipo == Tipo::bus || f->tipo == Tipo::fx) && m.motor.definirSaida (i, d["v"])) { m.sujo = true; tudo = true; } else ant.erase (i); }      // recusada: conta de novo como esta
             else if (o == "fis" && f && (f->tipo == Tipo::master || f->tipo == Tipo::matriz) && d["v"].isInt() && (int) d["v"] >= -1 && (int) d["v"] < nomes (false).size()) { f->saidaFis = (int) d["v"]; m.sujo = true; tudo = true; }
@@ -46,7 +46,20 @@ struct Remoto : J::AsyncUpdater
             else if (o == "pre" && f && d["d"].isInt()) { if (auto e = m.motor.envio (i, d["d"], false)) { e->pre = (bool) d["v"]; m.sujo = true; tudo = true; } }
             else if (o == "maisEnvio" && f && d["d"].isInt()) { auto z = m.motor.achar ((int) d["d"]); if (z && ! z->oculta && m.motor.envio (i, d["d"], true)) { m.sujo = true; tudo = true; } }
             else if (o == "menosEnvio" && f && d["d"].isInt()) { m.motor.tirarEnvio (i, d["d"]); m.sujo = true; tudo = true; }
-            else if (o == "plug") { auto& a = abertos[p.cliente]; a.uid = 0; a.ps.clear(); if (auto q = achar (d["u"])) abrirPlug (p.cliente, a, q); }
+            else if (o == "bas" && f && f->tipo != Tipo::dca && d["k"].isInt() && std::isfinite (v)) { const int k = d["k"]; if (k >= 0 && k < Basico::total) { f->basico.por (k, basicoDe (k, v)); if (k >= Basico::f1 && k <= Basico::q4) f->basico.por (Basico::eq, 1); m.sujo = true; } }
+            else if (o == "basZera" && f) { f->basico.zerar(); m.sujo = true; }
+            else if (o == "destino") { auto& a = abertos[p.cliente]; auto z = m.motor.achar (d["d"].isInt() ? (int) d["d"] : -1); a.destino = z && ! z->oculta && (z->tipo == Tipo::fx || z->tipo == Tipo::bus || z->tipo == Tipo::matriz) ? z->id : -1; a.evs.clear(); mandarEnvios (p.cliente, a); }
+            else if (o == "envioF" && f && d["d"].isInt() && std::isfinite (v)) { if (auto e = m.motor.envio (i, d["d"], v > 0)) { e->nivel = ganho (faderParaDb (J::jlimit (0.0, 1.0, v))); m.sujo = true; } }
+            else if (o == "mono" && f && f->tipo == Tipo::canal) { m.porMono (*f, (bool) d["v"]); tudo = true; }
+            else if (o == "atraso" && f && f->tipo != Tipo::dca && std::isfinite (v)) { m.motor.definirAtraso (*f, (float) (std::round (J::jlimit (0.0, 1.0, v) * 1000) / 10)); m.sujo = true; }
+            else if (o == "lim" && f && (f->tipo == Tipo::master || f->tipo == Tipo::matriz)) { f->limLig = (bool) d["v"]; m.sujo = true; tudo = true; }
+            else if (o == "limDb" && f && (f->tipo == Tipo::master || f->tipo == Tipo::matriz) && std::isfinite (v)) { f->limDb = (float) (std::round (J::jlimit (0.0, 1.0, v) * 240) / 10 - 24); f->limLig = true; m.sujo = true; tudo = true; }
+            else if (o == "chave" && d["d"].isInt()) { if (auto q = achar (d["u"])) for (auto& x : m.todas()) if (std::find (x->inserts.begin(), x->inserts.end(), q) != x->inserts.end()) { if (! m.porChave (*x, q, d["d"])) aviso (p.cliente, U ("Este plugin não aceitou o side chain dessa faixa.")); tudo = true; break; } }
+            else if (o == "desfaz") t.desfazer ((bool) d["v"]);
+            else if (o == "tela") { auto& a = abertos[p.cliente]; a.espelho = (bool) d["v"]; a.pronto = true; a.soma = 0; a.tToque = J::Time::getMillisecondCounter(); }
+            else if (o == "telaOk") abertos[p.cliente].pronto = true;
+            else if (o == "toque" && d["x"].isDouble() | d["x"].isInt()) { auto& a = abertos[p.cliente]; const double x = d["x"], y = d["y"]; const int fa = d["f"]; if (a.espelho && a.uid && std::isfinite (x) && std::isfinite (y) && fa >= 0 && fa <= 2) if (auto q = achar (a.uid)) { Encaixe::Alvo al; if (t.espelhar (q, al)) { a.tToque = J::Time::getMillisecondCounter(); Encaixe::toque (al, J::jlimit (0.0, 1.0, x), J::jlimit (0.0, 1.0, y), fa); plug (q)->avisado(); } } }
+            else if (o == "plug") { auto& a = abertos[p.cliente]; a.espelho = false; a.uid = 0; a.ps.clear(); if (auto q = achar (d["u"])) abrirPlug (p.cliente, a, q); }
             else if (o == "par" && std::isfinite (v)) { if (auto q = achar (d["u"]); q && plug (q)->inst) { auto& ps = plug (q)->inst->getParameters(); const int k = d["k"].isInt() ? (int) d["k"] : -1; if (k >= 0 && k < ps.size() && ps[k]->isAutomatable()) { ps[k]->setValue ((float) J::jlimit (0.0, 1.0, v)); m.guardarDepois (q, J::Time::getMillisecondCounter()); } } }
             else if (o == "insLiga") { if (auto q = achar (d["u"])) { q->ligado = (bool) d["v"]; m.sujo = true; tudo = true; } }
             else if (o == "nome" && f) { f->nome = d["v"].toString().trim().substring (0, 40).toStdString(); m.sujo = true; tudo = true; }
@@ -63,6 +76,22 @@ struct Remoto : J::AsyncUpdater
         if (tudo) t.textos(); else for (int i : mexidas) t.mostrarValores (i);
     }
     void aviso (int c, const J::String& s) { rede.mandar (c, "{\"t\":\"aviso\",\"m\":" + J::JSON::toString (J::var (s)) + "}"); }
+    void mandarEnvios (int c, Aberto& a)                    // niveis de envio, quando os faders do iPad mexem nos envios
+    {
+        J::String s; for (auto& f : m.todas()) { if (f->oculta) continue; auto e = a.destino > 0 && f->tipo != Tipo::dca ? m.motor.envio (f->id, a.destino, false) : nullptr; const bool pode = e || (a.destino > 0 && f->tipo != Tipo::dca && m.motor.podeEnviar (f->id, a.destino)); const J::String v = pode ? J::String (e ? J::roundToInt (dbParaFader (emDb (e->nivel)) * 10000) : 0) : J::String (-1); auto& w = a.evs[f->id]; if (w == v) continue; w = v; s << (s.isEmpty() ? "" : ",") << "\"" << f->id << "\":" << v; }
+        if (s.isNotEmpty() || a.destino < 0) rede.mandar (c, "{\"t\":\"ev\",\"d\":" + J::String (a.destino) + ",\"v\":{" + s + "}}");
+    }
+    J::String contarBasico (const Faixa& f) { J::String s = "{\"t\":\"bas\",\"i\":" + J::String (f.id) + ",\"v\":["; for (int k = 0; k < Basico::total; ++k) { const float v = f.basico.p[(size_t) k]; s << (k ? "," : "") << "[" << J::String (basicoPara (k, v), 4) << "," << J::JSON::toString (J::var (txtBasico (k, v))) << "," << J::String (v, 3) << "]"; } return s + "]}"; }
+    J::String contarExtra (const Faixa& f)
+    {
+        J::String s = "{\"t\":\"ext\",\"i\":" + J::String (f.id) + ",\"mono\":" + (f.mono ? "1" : "0") + ",\"at\":" + J::String (f.atrasoMs.load(), 1) + ",\"lim\":" + (f.limLig ? "1" : "0") + ",\"ldb\":" + J::String (f.limDb.load(), 1) + ",\"ch\":{", c; J::String fo;
+        for (auto& i : f.inserts) if (plug (i)->aceitaChave()) c << (c.isEmpty() ? "" : ",") << "\"" << i->uid.load() << "\":" << i->chave; if (c.isNotEmpty()) for (auto& o : m.motor.faixas) if (o->id != f.id && (o->tipo != Tipo::canal || o->entradaL >= 0) && m.motor.podeChave (f.id, o->id)) fo << (fo.isEmpty() ? "" : ",") << o->id; return s + c + "},\"fo\":[" + fo + "]}";
+    }
+    void passoEspelho (int c, Aberto& a, J::uint32 agora)
+    {
+        if (! a.espelho || ! a.uid || ! a.pronto) return; const bool vivo = agora - a.tToque < 2500; if (agora - a.tQuadro < (vivo ? 80u : 350u)) return; a.tQuadro = agora; auto q = achar (a.uid); Encaixe::Alvo al; if (! q || ! t.espelhar (q, al)) return;
+        J::MemoryBlock j; int w = 0, h = 0; if (! Encaixe::quadro (al, 1200, j, w, h)) return; J::uint64 h64 = 1469598103934665603ull; for (size_t z = 0; z < j.getSize(); ++z) h64 = (h64 ^ (J::uint8) j[z]) * 1099511628211ull; const auto soma = (J::int64) h64; if (soma == a.soma) return; a.soma = soma; a.pronto = false; rede.mandar (c, "{\"t\":\"tela\",\"u\":" + J::String (a.uid) + ",\"w\":" + J::String (w) + ",\"h\":" + J::String (h) + ",\"d\":\"" + J::Base64::toBase64 (j.getData(), j.getSize()) + "\"}");
+    }
     void mandarLista (int c)
     {
         porId.clear(); auto ts = m.lista.getTypes(); std::sort (ts.begin(), ts.end(), [] (auto& a, auto& b) { return a.name.compareNatural (b.name) < 0; }); J::Array<J::var> l;
@@ -87,12 +116,12 @@ struct Remoto : J::AsyncUpdater
     J::String contarCanal (const Faixa& f)
     {
         auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "canal"); o->setProperty ("i", f.id); int s = 0; J::Array<J::var> pl;
-        for (auto& i : f.inserts) { auto* p = new J::DynamicObject(); const bool ruim = i->falhou || ! plug (i)->inst; const int l = i->ativo ? plug (i)->latencia() : 0; s += l; p->setProperty ("u", i->uid); p->setProperty ("n", plug (i)->desc.name); p->setProperty ("id", plug (i)->desc.createIdentifierString()); p->setProperty ("im", Fotos::arq (plug (i)->desc).existsAsFile() ? 1 : 0); p->setProperty ("f", plug (i)->desc.manufacturerName); p->setProperty ("e", ruim ? 3 : ! i->ativo ? 2 : i->ligado ? 1 : 0); p->setProperty ("ms", txtMs (m.ms (l))); if (i->elo) p->setProperty ("v", 1); pl.add (J::var (p)); }
+        for (auto& i : f.inserts) { auto* p = new J::DynamicObject(); const bool ruim = i->falhou || ! plug (i)->inst; const int l = i->ativo ? plug (i)->latencia() : 0; s += l; p->setProperty ("u", i->uid.load()); p->setProperty ("n", plug (i)->desc.name); p->setProperty ("id", plug (i)->desc.createIdentifierString()); p->setProperty ("im", Fotos::arq (plug (i)->desc).existsAsFile() ? 1 : 0); p->setProperty ("f", plug (i)->desc.manufacturerName); p->setProperty ("e", ruim ? 3 : ! i->ativo ? 2 : i->ligado ? 1 : 0); p->setProperty ("ms", txtMs (m.ms (l))); if (i->elo) p->setProperty ("v", 1); pl.add (J::var (p)); }
         o->setProperty ("pl", pl); o->setProperty ("ms", txtMs (m.ms (s))); o->setProperty ("tot", txtMs (m.ms (m.motor.latenciaDe (f.id)))); return J::JSON::toString (r, true);
     }
     void abrirPlug (int cliente, Aberto& a, const std::shared_ptr<Insert>& q)      // lista de controles do plugin, com os nomes que ele mesmo da
     {
-        auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "plug"); o->setProperty ("u", q->uid); o->setProperty ("n", plug (q)->desc.name); J::Array<J::var> l, fv; a.uid = q->uid;
+        auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "plug"); o->setProperty ("u", q->uid.load()); o->setProperty ("n", plug (q)->desc.name); J::Array<J::var> l, fv; a.uid = q->uid;
         if (auto* in = plug (q)->inst.get())
         {
             auto& ps = in->getParameters();
@@ -119,17 +148,18 @@ struct Remoto : J::AsyncUpdater
         for (int k = 0; k < 8 + (int) m.paginas.size(); ++k) { auto* p = new J::DynamicObject(); p->setProperty ("n", k < 8 ? J::String (n[k]) : m.paginas[(size_t) (k - 8)].nome); J::Array<J::var> ids; for (auto& f : t.daPagina (k)) if (! f->oculta) ids.add (f->id); p->setProperty ("ids", ids); pg.add (J::var (p)); }
         for (auto& f : m.todas()) { if (f->oculta) continue; auto* p = new J::DynamicObject(); p->setProperty ("i", f->id); p->setProperty ("n", U (rotulo (*f).c_str())); p->setProperty ("nm", U (f->nome.c_str())); if (f->tipo == Tipo::dca) p->setProperty ("d", U (f->nome.c_str())); p->setProperty ("t", (int) f->tipo); if (m.cores.count (f->id)) p->setProperty ("c", "#" + m.cor (f->id).toDisplayString (false)); fx.add (J::var (p)); }
         for (int k = 0; k < 16; ++k) { auto& a = m.atalhos[(size_t) k]; if (a.tipo == Atalho::nada) continue; auto* p = new J::DynamicObject(); p->setProperty ("i", k); p->setProperty ("n", t.nomeAtalho (a, k)); p->setProperty ("t", a.tipo); if (a.tipo == Atalho::pagina) p->setProperty ("p", a.valor); if (a.temCor) p->setProperty ("c", "#" + a.cor.toDisplayString (false)); at.add (J::var (p)); }
-        for (auto& c : m.cenas) ce.add (c.nome); o->setProperty ("pags", pg); o->setProperty ("faixas", fx); o->setProperty ("atalhos", at); o->setProperty ("cenas", ce); { J::Array<J::var> en, sa; for (auto& x : nomes (true)) en.add (x); for (auto& x : nomes (false)) sa.add (x); o->setProperty ("ents", en); { J::Array<J::var> co; for (auto& x : paleta()) co.add ("#" + J::Colour (x.cor).toDisplayString (false)); o->setProperty ("cores", co); } o->setProperty ("sais", sa); } return J::JSON::toString (r, true);
+        for (auto& c : m.cenas) ce.add (c.nome); { J::Array<J::var> bi; for (auto& x : Basico::info()) bi.add (U (x.nome)); o->setProperty ("bi", bi); } o->setProperty ("pags", pg); o->setProperty ("faixas", fx); o->setProperty ("atalhos", at); o->setProperty ("cenas", ce); { J::Array<J::var> en, sa; for (auto& x : nomes (true)) en.add (x); for (auto& x : nomes (false)) sa.add (x); o->setProperty ("ents", en); { J::Array<J::var> co; for (auto& x : paleta()) co.add ("#" + J::Colour (x.cor).toDisplayString (false)); o->setProperty ("cores", co); } o->setProperty ("sais", sa); } return J::JSON::toString (r, true);
     }
     J::String contarGeral() { int b = 0; for (int k = 0; k < 16; ++k) if (m.aceso (m.atalhos[(size_t) k])) b |= 1 << k; return "{\"t\":\"g\",\"a\":" + J::String (b) + ",\"cn\":" + J::String (m.cenaAtual) + ",\"so\":" + (m.motor.temSolo() ? "1" : "0") + ",\"fo\":" + (m.motor.soloNoFone() ? "1" : "0") + ",\"som\":" + (m.placa.getCurrentAudioDevice() ? "1" : "0") + "}"; }
     static int luz (const Faixa& f) { const double s = emDb (f.seg), d = s - f.alvoDb; return f.tipo != Tipo::canal || ! f.usarAuto || s < AutoTrim::mudoDb ? 0 : d > 3 ? 3 : d < -6 ? 2 : 1; }
+    static int basLigado (const Faixa& f) { return (int) f.basico.ligado (Basico::hpf) | (int) f.basico.ligado (Basico::gate) << 1 | (int) f.basico.ligado (Basico::eq) << 2 | (int) f.basico.ligado (Basico::comp) << 3; }
     J::String juntar (bool todos)
     {
-        J::String s; for (auto& f : m.todas()) { if (f->oculta) continue; J::String v = "[" + J::String (J::roundToInt (dbParaFader (emDb (f->fader)) * 10000)) + "," + (f->mudo ? "1" : "0") + "," + (f->solo ? "1" : "0") + "," + J::String (f->entradaL.load()) + "," + J::String (f->entradaR.load()) + "," + J::String (f->saida) + "," + J::String (f->saidaFis.load()) + "," + (f->fase ? "1" : "0") + "," + J::String ((int) f->dcas.load()) + "," + J::String (J::roundToInt (emDb (f->trim) * 10)) + "," + J::String (f->alvoDb.load(), 1) + "," + J::String (J::roundToInt (f->pan * 100)) + "," + J::String (luz (*f)) + "]"; auto& a = ant[f->id]; if (! todos && a == v) continue; if (! todos) a = v; if (s.isNotEmpty()) s << ","; s << "\"" << f->id << "\":" << v; } return s;
+        J::String s; for (auto& f : m.todas()) { if (f->oculta) continue; J::String v = "[" + J::String (J::roundToInt (dbParaFader (emDb (f->fader)) * 10000)) + "," + (f->mudo ? "1" : "0") + "," + (f->solo ? "1" : "0") + "," + J::String (f->entradaL.load()) + "," + J::String (f->entradaR.load()) + "," + J::String (f->saida) + "," + J::String (f->saidaFis.load()) + "," + (f->fase ? "1" : "0") + "," + J::String ((int) f->dcas.load()) + "," + J::String (J::roundToInt (emDb (f->trim) * 10)) + "," + J::String (f->alvoDb.load(), 1) + "," + J::String (J::roundToInt (f->pan * 100)) + "," + J::String (luz (*f)) + "," + J::String (basLigado (*f)) + "]"; auto& a = ant[f->id]; if (! todos && a == v) continue; if (! todos) a = v; if (s.isNotEmpty()) s << ","; s << "\"" << f->id << "\":" << v; } return s;
     }
     void passo()                                          // 30 vezes por segundo, logo depois de ler os niveis
     {
-        if (! ligado) return; auto cs = rede.clientes(); if (cs.empty()) { if (! vendo.empty()) esquecer(); return; } ++conta;
+        if (! ligado) return; auto cs = rede.clientes(); if (cs.empty()) { if (! vendo.empty()) { esquecer(); t.fecharEspelho(); } return; } ++conta;
         for (auto& f : m.todas()) { auto& p = pico[f->id]; p[0] = std::max ({ p[0], f->vis[0], f->vis[1] }); p[1] = std::max ({ p[1], f->vis[2], f->vis[3] }); }
         if (conta % 8 == 0) { auto x = contarMesa(); if (x != mesa) { const bool primeira = mesa.isEmpty(); mesa = x; if (! primeira) rede.mandar (0, x); } }
         if (auto x = juntar (false); x.isNotEmpty()) rede.mandar (0, "{\"t\":\"v\",\"f\":{" + x + "}}"); if (auto x = contarGeral(); x != geral) { geral = x; rede.mandar (0, x); }
@@ -141,7 +171,11 @@ struct Remoto : J::AsyncUpdater
             if (a.faixa >= 0) if (auto f = m.motor.achar (a.faixa)) if (auto x = contarRota (*f); x != a.rota) { a.rota = x; rede.mandar (c, x); }
             if (a.faixa >= 0 && conta % 14 == 0) if (auto f = m.motor.achar (a.faixa)) { J::String s; for (auto& i : f->inserts) s << (s.isEmpty() ? "" : ",") << "\"" << i->uid << "\":" << J::String (i->ativo ? std::max (0.f, i->uso.load() * 100) : 0.f, 1); if (s != a.cpu) { a.cpu = s; rede.mandar (c, "{\"t\":\"cpu\",\"v\":{" + s + "}}"); } }
             if (a.uid) valoresPlug (c, a);
+            if (a.faixa >= 0 && conta % 4 == 0) if (auto f = m.motor.achar (a.faixa)) { if (auto x = contarBasico (*f); x != a.bas) { a.bas = x; rede.mandar (c, x); } if (auto x = contarExtra (*f); x != a.ext) { a.ext = x; rede.mandar (c, x); } }
+            if (a.destino > 0) mandarEnvios (c, a);
+            passoEspelho (c, a, J::Time::getMillisecondCounter());
         }
+        if (std::none_of (abertos.begin(), abertos.end(), [] (auto& x) { return x.second.espelho && x.second.uid; })) t.fecharEspelho();
         for (auto& c : cs) { J::String s = "{\"t\":\"n\",\"k\":" + J::String (vez[c.id]) + ",\"v\":["; bool v1 = false; for (int id : vendo[c.id]) { auto& p = pico[id]; for (float x : p) { if (v1) s << ","; v1 = true; s << J::roundToInt (J::jmax (-90.0, emDb (x))); } } rede.mandar (c.id, s + "]}"); } pico.clear();
         for (auto i = vendo.begin(); i != vendo.end();) { bool tem = false; for (auto& c : cs) tem |= c.id == i->first; if (tem) ++i; else { vez.erase (i->first); i = vendo.erase (i); } }
     }

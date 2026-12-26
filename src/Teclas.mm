@@ -15,8 +15,12 @@ void Teclas::ligar (std::function<bool (const Tecla&, bool)> f)
     desligar();
     monitorDeTeclas = [[NSEvent addLocalMonitorForEventsMatchingMask: NSEventMaskKeyDown handler: ^NSEvent* (NSEvent* e)
     {
-        if ((e.modifierFlags & NSEventModifierFlagCommand) != 0) return e;                         // Cmd fica com o macOS
         if ([[[NSApp keyWindow] firstResponder] isKindOfClass: [NSText class]]) return e;             // digitando num plugin
+        if ((e.modifierFlags & NSEventModifierFlagCommand) != 0)                                    // Cmd fica com o macOS, menos o desfazer da mesa
+        {
+            if ([[e.charactersIgnoringModifiers lowercaseString] isEqualToString: @"z"]) { Tecla z; z.cod = 100000; z.nome = (e.modifierFlags & NSEventModifierFlagShift) != 0 ? "Cmd Shift Z" : "Cmd Z"; return f (z, e.isARepeat) ? nil : e; }
+            return e;
+        }
         Tecla t; t.cod = (int) e.keyCode; t.mods = ((e.modifierFlags & NSEventModifierFlagShift) ? 1 : 0) | ((e.modifierFlags & NSEventModifierFlagControl) ? 2 : 0) | ((e.modifierFlags & NSEventModifierFlagOption) ? 4 : 0);
         t.nome = juce::String (t.mods & 2 ? "Ctrl " : "") + (t.mods & 4 ? "Opt " : "") + (t.mods & 1 ? "Shift " : "") + nomeDaTecla (e);
         return f (t, e.isARepeat) ? nil : e;

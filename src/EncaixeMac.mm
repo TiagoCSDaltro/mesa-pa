@@ -37,6 +37,29 @@ juce::Image Encaixe::fotoDaJanela (void* v)
     }
 }
 juce::Image Encaixe::foto() { return fotoDaJanela (rolo); }
+Encaixe::Alvo Encaixe::alvo() { return { rolo, {}, ed.get() }; }
+static NSRect parteDe (const Encaixe::Alvo& a) { auto* v = (NSView*) a.view; if (a.parte.isEmpty()) return v.bounds; const double y = v.isFlipped ? a.parte.getY() : v.bounds.size.height - a.parte.getBottom(); return NSMakeRect (a.parte.getX(), y, a.parte.getWidth(), a.parte.getHeight()); }
+bool Encaixe::quadro (const Alvo& a, int lm, juce::MemoryBlock& jpg, int& w, int& h)
+{
+    @autoreleasepool
+    {
+        auto* v = (NSView*) a.view; if (v == nil || v.window == nil) return false; using F = CGImageRef (*) (CGRect, uint32_t, uint32_t, uint32_t); static auto fn = (F) dlsym (RTLD_DEFAULT, "CGWindowListCreateImage"); if (fn == nullptr) return false;
+        CGImageRef im = fn (CGRectNull, 1u << 3, (uint32_t) v.window.windowNumber, 1u | (1u << 3)); if (im == nullptr) return false; const double e = (double) CGImageGetWidth (im) / std::max (1.0, (double) v.window.frame.size.width); const NSRect r = [v convertRect: parteDe (a) toView: nil];
+        CGImageRef c = CGImageCreateWithImageInRect (im, CGRectMake (r.origin.x * e, (v.window.frame.size.height - NSMaxY (r)) * e, r.size.width * e, r.size.height * e)); CGImageRelease (im); if (c == nullptr) return false;
+        const double k = std::min (1.0, (double) lm / std::max<size_t> (1, CGImageGetWidth (c))); w = std::max (1, (int) (CGImageGetWidth (c) * k)); h = std::max (1, (int) (CGImageGetHeight (c) * k)); CGColorSpaceRef cs = CGColorSpaceCreateWithName (kCGColorSpaceSRGB); CGContextRef x = CGBitmapContextCreate (nullptr, (size_t) w, (size_t) h, 8, 0, cs, (uint32_t) kCGImageAlphaNoneSkipLast); CGColorSpaceRelease (cs); if (x == nullptr) { CGImageRelease (c); return false; }
+        CGContextSetInterpolationQuality (x, kCGInterpolationMedium); CGContextDrawImage (x, CGRectMake (0, 0, w, h), c); CGImageRelease (c); CGImageRef m = CGBitmapContextCreateImage (x); CGContextRelease (x); if (m == nullptr) return false; auto* rep = [[[NSBitmapImageRep alloc] initWithCGImage: m] autorelease]; CGImageRelease (m);
+        NSData* d = [rep representationUsingType: NSBitmapImageFileTypeJPEG properties: @{ NSImageCompressionFactor: @0.62 }]; if (d == nil) return false; jpg.replaceAll ([d bytes], (size_t) [d length]); return true;
+    }
+}
+void Encaixe::toque (const Alvo& a, double x, double y, int fase)
+{
+    @autoreleasepool
+    {
+        auto* v = (NSView*) a.view; if (v == nil || v.window == nil) return; const NSRect r = parteDe (a); static int num = 5000; static NSTimeInterval antes = 0; static NSPoint onde; static NSInteger vezes = 1; const double yy = v.isFlipped ? r.origin.y + y * r.size.height : NSMaxY (r) - y * r.size.height;
+        const NSPoint p = [v convertPoint: NSMakePoint (r.origin.x + x * r.size.width, yy) toView: nil]; const NSTimeInterval t = [[NSProcessInfo processInfo] systemUptime]; if (fase == 0) { ++num; vezes = t - antes < .35 && std::abs (p.x - onde.x) < 8 && std::abs (p.y - onde.y) < 8 ? 2 : 1; antes = t; onde = p; }
+        NSEvent* e = [NSEvent mouseEventWithType: fase == 0 ? NSEventTypeLeftMouseDown : fase == 1 ? NSEventTypeLeftMouseDragged : NSEventTypeLeftMouseUp location: p modifierFlags: 0 timestamp: t windowNumber: v.window.windowNumber context: nil eventNumber: num clickCount: vezes pressure: fase == 2 ? 0.f : 1.f]; [NSApp postEvent: e atStart: NO];
+    }
+}
 juce::String Encaixe::conferir()
 {
     auto* s = (NSScrollView*) rolo; auto* f = (NSView*) folha; if (s.window == nil) return "sem janela"; const NSRect v = [s convertRect: s.bounds toView: nil]; const NSPoint meio = NSMakePoint (NSMidX (v), NSMidY (v)), canto = NSMakePoint (NSMaxX (v) - 2, NSMinY (v) + 2);
