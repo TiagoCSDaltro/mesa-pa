@@ -32,6 +32,13 @@ jobs:
           codesign --force --deep -s - "$APP"
           bash fazer_dmg.sh "$APP" "MesaPA-$VERSAO.dmg"
           ditto -c -k --keepParent "$APP" "MesaPA-$VERSAO.zip"
+      - name: Guardar versao de teste
+        if: "!contains(github.event.head_commit.message, '[publicar]')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: MesaPA-teste-${{ env.VERSAO }}
+          path: MesaPA-*.dmg
+          retention-days: 30
       - name: Publicar
         if: contains(github.event.head_commit.message, '[publicar]')
         run: gh release create "v$VERSAO" "MesaPA-$VERSAO.dmg" "MesaPA-$VERSAO.zip" --target "$GITHUB_SHA" --title "Mesa PA $VERSAO" --notes "$(git log -1 --pretty=%b | sed "s, *\[publicar\],,")"

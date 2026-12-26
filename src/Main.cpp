@@ -1,5 +1,5 @@
 #include <juce_gui_extra/juce_gui_extra.h>
-#include "Tela.h"
+#include "Remoto.h"
 #include <csignal>
 #include <unistd.h>
 
@@ -17,7 +17,7 @@ struct App : J::JUCEApplication
                 J::ModalCallbackFunction::create ([] (int r) { if (r) quit(); }));
         }
     };
-    std::unique_ptr<Mesa> mesa; std::unique_ptr<Janela> janela; std::unique_ptr<J::InterProcessLock> unica; std::unique_ptr<J::LookAndFeel> visual; J::File marca;
+    std::unique_ptr<Mesa> mesa; std::unique_ptr<Janela> janela; std::unique_ptr<Remoto> remoto; std::unique_ptr<J::InterProcessLock> unica; std::unique_ptr<J::LookAndFeel> visual; J::File marca;
     int codigo = 0;
 
     const J::String getApplicationName() override { return "Mesa PA"; }
@@ -39,6 +39,7 @@ struct App : J::JUCEApplication
         if (a.contains ("--teste")) { codigo = testar (*mesa); setApplicationReturnValue (codigo); quit(); return; }
         J::Desktop::getInstance().setScreenSaverEnabled (false);
         janela = std::make_unique<Janela> (*mesa); auto* tela = dynamic_cast<Tela*> (janela->getContentComponent());
+        remoto = std::make_unique<Remoto> (*mesa, *tela); tela->aposNiveis = [this] { remoto->passo(); }; tela->abrirIpad = [this] { return new JanelaSolta ("iPad e celular", new PainelRemoto (*remoto), false); };
 
         marca = pastaDados().getChildFile ("rodando-" + J::String (getpid())); marca.create();
         J::ChildProcess v; v.start (J::StringArray { executavel().getFullPathName(), "--vigia", J::String (getpid()), J::String (quedas) }, 0);
@@ -57,6 +58,7 @@ struct App : J::JUCEApplication
     void systemRequestedQuit() override { if (janela) janela->closeButtonPressed(); else quit(); }
     void shutdown() override
     {
+        if (janela) if (auto* q = dynamic_cast<Tela*> (janela->getContentComponent())) { q->aposNiveis = nullptr; q->abrirIpad = nullptr; q->jIpad.deleteAndZero(); } remoto.reset();
         if (mesa && ! mesa->modoSeguro && janela) mesa->salvar (true);
         marca.deleteFile(); janela.reset(); mesa.reset(); J::LookAndFeel::setDefaultLookAndFeel (nullptr); visual.reset(); unica.reset();
     }
@@ -208,7 +210,7 @@ int App::testar (Mesa& m)      // usado so no desenvolvimento: ./"Mesa PA" --tes
             m.pagina = 8; t.refazer(); espera (80); while (ac (2)->inserts.size() < 8) m.inserir (*ac (2), d, nullptr, er2); t.textos(); leva (3, 0, 2, 3, false); ok (ac (3)->inserts.size() == 1 && ac (2)->inserts.size() == 8, "canal cheio recusa e nada se perde"); ac (2)->inserts.clear(); ac (3)->inserts.clear(); m.atalhos[5] = {}; m.motor.publicar(); t.removeFromDesktop(); m.pagina = 10; t.refazer();
         }
         auto foto = [&] (const char* n) { t.addToDesktop (0); t.setTopLeftPosition (0, 0); t.setVisible (true); J::MessageManager::getInstance()->runDispatchLoopUntil (500); if (J::SystemStats::getEnvironmentVariable ("FOTO", {}).isNotEmpty()) { J::ChildProcess q; q.start ("import -window root /tmp/" + J::String (n) + ".png"); q.waitForProcessToFinish (5000); } };
-        t.refazer(); t.solar (ac (33), false); foto ("f_solo"); t.bSolo.onClick(); foto ("f_mesa"); t.irVista (2); foto ("f_cenas"); t.irVista (3); foto ("f_rotas"); t.irVista (4); foto ("f_ajustes"); t.irVista (0); t.editarAtalho (0); foto ("f_atalho"); t.jAtalho.deleteAndZero(); { const int vs[] { 1, 3, 5, 8, 10, 12, 0 }; for (int k = 0; k < 7; ++k) { auto& q = m.atalhos[(size_t) (9 + k)]; q.tipo = Atalho::tom; q.valor = vs[k]; } std::vector<int> us; for (auto& o : m.osIguais (ac (33)->inserts[0])) us.push_back (o->uid); m.vincular (ac (33)->inserts[0], us); t.executar (13); t.textos(); t.editarAtalho (13); foto ("f_tom"); t.jAtalho.deleteAndZero(); m.vincular (ac (33)->inserts[0], {}); for (int k = 9; k < 16; ++k) m.atalhos[(size_t) k] = {}; } m.fal.visto = 1424; m.fal.teve = true; { JanelaSolta q ("Falhas", new PainelFalhas (m), false); foto ("f_falhas"); } m.fal = {}; m.motor.dca[0]->mudo = false;
+        t.refazer(); foto ("f_zero"); { Remoto re (m, t); re.porta = 8099; re.senha = "123456"; re.por (true); ok (re.erro.isEmpty(), "rede liga"); { Rede outra; ok (outra.ligar (8099, "1", "2").isNotEmpty(), "porta em uso avisa em vez de travar"); } JanelaSolta q ("iPad e celular", new PainelRemoto (re), false); foto ("f_ipad"); re.por (false); ok (! re.rede.ligada(), "rede desliga"); } t.irVista (4); foto ("f_ajustes2"); t.irVista (0); t.solar (ac (33), false); foto ("f_solo"); t.bSolo.onClick(); foto ("f_mesa"); t.irVista (2); foto ("f_cenas"); t.irVista (3); foto ("f_rotas"); t.irVista (4); foto ("f_ajustes"); t.irVista (0); t.editarAtalho (0); foto ("f_atalho"); t.jAtalho.deleteAndZero(); { const int vs[] { 1, 3, 5, 8, 10, 12, 0 }; for (int k = 0; k < 7; ++k) { auto& q = m.atalhos[(size_t) (9 + k)]; q.tipo = Atalho::tom; q.valor = vs[k]; } std::vector<int> us; for (auto& o : m.osIguais (ac (33)->inserts[0])) us.push_back (o->uid); m.vincular (ac (33)->inserts[0], us); t.executar (13); t.textos(); t.editarAtalho (13); foto ("f_tom"); t.jAtalho.deleteAndZero(); m.vincular (ac (33)->inserts[0], {}); for (int k = 9; k < 16; ++k) m.atalhos[(size_t) k] = {}; } m.fal.visto = 1424; m.fal.teve = true; { JanelaSolta q ("Falhas", new PainelFalhas (m), false); foto ("f_falhas"); } m.fal = {}; m.motor.dca[0]->mudo = false;
         ac (33)->envios[0]->nivel = .4f; const auto nome = ac (33)->nome; t.limparFaixa (33, true); ok (ac (33)->nome.empty() && ac (33)->inserts.empty() && ac (33)->envios.empty() && ! m.cores.count (33) && ac (33)->entradaL < 0 && rotulo (*ac (33)) == "33", "resetar canal volta so com o numero"); t.desfazerLimpeza(); ok (ac (33)->nome == nome && ac (33)->inserts.size() == 1 && ac (33)->envios.size() == 2 && ac (33)->saida == 109 && m.insertsDe (m.atalhos[0]).size() == 2, "desfazer traz nome, plugins, envios e atalho de volta"); t.limparFaixa (33, false); ok (ac (33)->inserts.empty() && ac (33)->nome == nome, "apagar so os plugins mantem o resto"); t.desfazerLimpeza();
         m.pagina = 0; t.refazer(); J::MessageManager::getInstance()->runDispatchLoopUntil (100); auto digita = [&] (int id, const char* s2, int c) { auto* fu = t.faixaNaTela (id); if (! fu || ! fu->campo) return false; fu->campo->setText (s2, false); fu->campo->acabar (c); J::MessageManager::getInstance()->runDispatchLoopUntil (120); return true; }; t.faixaNaTela (15)->editarNome(); bool okn = digita (15, "Quinze", 1); okn &= digita (16, "Dezesseis", 1); okn &= m.pagina == 1 && digita (17, "Dezessete", -1); okn &= m.pagina == 0 && digita (16, "x", 9); ok (okn && ac (15)->nome == "Quinze" && ac (16)->nome == "Dezesseis" && ac (17)->nome == "Dezessete", "Tab passa de nome em nome, inclusive para a proxima pagina"); t.removeFromDesktop();
     }

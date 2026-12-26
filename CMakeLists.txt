@@ -19,7 +19,8 @@ juce_add_gui_app(MesaPA PRODUCT_NAME "Mesa PA" BUNDLE_ID "br.tiago.mesapa" COMPA
   MICROPHONE_PERMISSION_ENABLED TRUE
   MICROPHONE_PERMISSION_TEXT "A Mesa PA recebe os canais da mesa pela interface de audio."
   PLIST_TO_MERGE "<plist><dict><key>LSAppNapIsDisabled</key><true/></dict></plist>")
-target_sources(MesaPA PRIVATE src/Main.cpp)
+target_sources(MesaPA PRIVATE src/Main.cpp src/Rede.cpp)
+juce_add_binary_data(MesaWeb SOURCES web/ipad.html web/icone.png)
 if(APPLE)
   target_sources(MesaPA PRIVATE src/Teclas.mm)
 endif()
@@ -27,7 +28,7 @@ target_compile_definitions(MesaPA PRIVATE VERSAO_APP="${VERSAO}" MESA_REPO="${ME
   $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
   $<$<PLATFORM_ID:Linux>:JUCE_ALSA=0> $<$<PLATFORM_ID:Linux>:JUCE_USE_XRANDR=0> $<$<PLATFORM_ID:Linux>:JUCE_USE_XINERAMA=0>
   $<$<PLATFORM_ID:Linux>:JUCE_USE_XCURSOR=0> $<$<PLATFORM_ID:Linux>:JUCE_USE_XSHM=0> $<$<PLATFORM_ID:Linux>:JUCE_USE_XRENDER=0>)
-target_link_libraries(MesaPA PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_cryptography
+target_link_libraries(MesaPA PRIVATE MesaWeb juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_cryptography
   PUBLIC juce::juce_recommended_config_flags)
 if(TESTES)
   juce_add_plugin(PlugTeste PRODUCT_NAME "PlugTeste" FORMATS VST3 PLUGIN_CODE Ptst PLUGIN_MANUFACTURER_CODE Tste)
