@@ -9,6 +9,7 @@ class Rede : juce::Thread
 public:
     struct Pedido { int cliente; juce::var dados; }; struct Quem { int id; juce::String ip; };
     std::function<void()> chegou;                                   // chamado na linha da rede: so avise a tela
+    std::function<juce::String()> vigia; std::function<bool (const juce::var&)> socorro;      // tambem na linha da rede: a tela travou? o que ainda da para fazer daqui
     Rede() : Thread ("Rede do Rack Live") {} ~Rede() override { desligar(); }
     juce::String ligar (int porta, juce::String senha, juce::String chave);      // vazio = certo; senao, o motivo
     void desligar(); bool ligada() const { return isThreadRunning(); }

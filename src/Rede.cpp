@@ -71,7 +71,7 @@ void Rede::run()
             auto& c = *cs[k]; const auto e = ps[k + 2].revents; if (e & (POLLIN | POLLHUP | POLLERR)) for (int voltas = 0; voltas < 8; ++voltas) { const auto n = ::recv (c.fd, b, sizeof (b), 0); if (n > 0) { c.in.append (b, (size_t) n); c.visto = t; if (n < (long) sizeof (b)) break; } else { if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) { c.fim = true; c.out.clear(); } break; } }
             if (! c.fim && ! c.in.empty()) { if (c.ws) quadros (c); else http (c); }
         }
-        std::vector<std::pair<int, J::String>> s; { std::lock_guard<std::mutex> g (trava); s.swap (saida); }
+        std::vector<std::pair<int, J::String>> s; { std::lock_guard<std::mutex> g (trava); s.swap (saida); } if (vigia) if (auto x = vigia(); x.isNotEmpty()) s.push_back ({ 0, x });
         for (auto& [id, txt] : s) for (auto& c : cs) if (c->ws && c->entrou && ! c->fim && (id == 0 || id == c->id)) quadro (*c, txt.toRawUTF8(), txt.getNumBytesAsUTF8());
         for (auto& c : cs)
         {
@@ -127,6 +127,7 @@ void Rede::mensagem (Cliente& c, const std::string& s)
         if (iguais (v["chave"].toString(), chave) || iguais (v["senha"].toString(), senha)) { e.first = 0; c.entrou = true; const auto r = "{\"t\":\"entrou\",\"chave\":\"" + chave + "\",\"id\":" + J::String (c.id) + "}"; quadro (c, r.toRawUTF8(), r.getNumBytesAsUTF8()); { std::lock_guard<std::mutex> g (trava); auto* d = new J::DynamicObject(); d->setProperty ("c", "novo"); lista.push_back ({ c.id, c.ip }); fila.push_back ({ c.id, J::var (d) }); } if (chegou) chegou(); return; }
         if (v["senha"].toString().isNotEmpty()) { ++e.first; e.second = t; diz (R"({"t":"errada"})"); } else diz (R"({"t":"senha"})"); return;
     }
+    if (socorro && socorro (v)) return;
     { std::lock_guard<std::mutex> g (trava); if (fila.size() > 4000) return; fila.push_back ({ c.id, v }); } if (chegou) chegou();
 }
 

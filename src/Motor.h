@@ -20,6 +20,7 @@
  #include <immintrin.h>
 #endif
 #include "Basico.h"
+#include <pthread.h>
 
 namespace motor
 {
@@ -47,7 +48,8 @@ struct Sinal                                        // acorda um ajudante sem tr
    #endif
 };
 // Qual plugin cada nucleo esta rodando agora. O vigia le isto (memoria em arquivo) para saber quem derrubou ou travou a mesa.
-inline std::atomic<int> marcasAqui[kAjudantes + 1] {}; inline std::atomic<int>* marcas = marcasAqui;
+constexpr int kMarcas = kAjudantes + 2;            // a ultima e a linha da tela preparando um plugin
+inline std::atomic<int> marcasAqui[kMarcas] {}; inline std::atomic<int>* marcas = marcasAqui; inline std::atomic<pthread_t> donos[kMarcas] {};      // donos: em que linha de execucao cada marca esta, para saber quem caiu
 
 struct Processador                                  // um plugin (ou um teste)
 {
@@ -120,7 +122,7 @@ struct Insert
 
     float processar (float* l, float* r, int n, int lat, double sr, int th, const float* kl, const float* kr)      // devolve a parte do bloco que gastou
     {
-        antes.anotar (maior (l, r, n)); const auto t0 = std::chrono::steady_clock::now(); marcas[th].store (uid.load (std::memory_order_relaxed), std::memory_order_relaxed); rodar (l, r, n, lat, kl, kr); marcas[th].store (0, std::memory_order_relaxed);
+        antes.anotar (maior (l, r, n)); const auto t0 = std::chrono::steady_clock::now(); donos[th].store (pthread_self(), std::memory_order_relaxed); marcas[th].store (uid.load (std::memory_order_relaxed), std::memory_order_relaxed); rodar (l, r, n, lat, kl, kr); marcas[th].store (0, std::memory_order_relaxed);
         const float u = (float) (std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() * sr / n), a = uso.load (std::memory_order_relaxed); uso.store (a + (u - a) * .02f, std::memory_order_relaxed); depois.anotar (maior (l, r, n)); return u;
     }
 private:
@@ -177,6 +179,7 @@ struct Faixa
     std::shared_ptr<Envio> principal = std::make_shared<Envio>();
     bool safe = false;                              // cenas nao mexem nesta faixa
     bool oculta = false;                            // DCA excluido da mesa
+    std::atomic<bool> aguarda { false };             // efeito esperando o plugin abrir: calado, para nao dobrar o som seco
     float vis[4] {}, seg = 0; unsigned tSeg = 0;    // niveis ja lidos para desenhar
     // tela escreve, audio le:
     std::atomic<float> trim { 1.f }, fader { 1.f }, pan { 0.f };
@@ -388,12 +391,13 @@ public:
     void preparar (double taxa, int blocoMax)
     {
         sr = taxa; bloco = std::clamp (blocoMax, 1, kBlocoMax); abre = 0.f;
-        auto um = [this] (Faixa& f) { f.visto = -10; f.gL = f.gR = 0.f; f.basico.preparar (sr); f.limG = 1.f; if (f.atraso) f.atraso->limpar(); for (auto& i : f.inserts) { i->proc->preparar (sr, bloco); i->seco.limpar(); if (i->som) i->som->a.limpar(); } };
+        auto um = [this] (Faixa& f) { f.visto = -10; f.gL = f.gR = 0.f; f.basico.preparar (sr); f.limG = 1.f; if (f.atraso) f.atraso->limpar(); for (auto& i : f.inserts) { donos[kMarcas - 1] = pthread_self(); marcas[kMarcas - 1] = i->uid.load(); i->proc->preparar (sr, bloco); marcas[kMarcas - 1] = 0; i->seco.limpar(); if (i->som) i->som->a.limpar(); } };
         for (auto& f : faixas) um (*f);
         um (*master); publicar();
     }
     double taxa() const { return sr; } int blocoAtual() const { return bloco; }
 
+    std::atomic<float> teto { 1.f };                 // enquanto os plugins voltam depois de uma queda, o P.A. fica mais baixo
     std::vector<FaixaPtr> faixas; FaixaPtr master; std::array<FaixaPtr, kDcas> dca;   // dca nunca troca de objeto
 
     // ---------- thread de audio ----------
@@ -450,7 +454,7 @@ private:
     {
         auto& nos = corrente->nos; ++conta; pIn = in; pNIn = nIn; pIni = ini; pN = n;
         pK = 1.f - std::exp (-(float) n / (float) (sr * 0.008));   // suaviza fader em ~8 ms
-        const float abre0 = abre; abre = std::min (1.f, abre + (float) (n / (sr * 1.5)));   // o som entra em 1,5 s ao abrir
+        const float abre0 = abre; abre = std::min (teto.load (rx), abre + (float) (n / (sr * 1.5)));   // o som entra em 1,5 s ao abrir
         for (auto& o : local) { o.uid = 0; o.uso = 0.f; }
 
         for (auto& no : nos)
@@ -556,7 +560,7 @@ private:
 
         float g = f.fader.load (rx); bool mudo = f.mudo.load (rx);
         for (unsigned m = f.dcas.load (rx), i = 0; i < kDcas; ++i) if (m >> i & 1u) { g *= dca[i]->fader.load (rx); mudo |= dca[i]->mudo.load (rx); }
-        if (mudo) g = 0.f;
+        if (mudo || f.aguarda.load (rx)) g = 0.f;
         const float p = std::clamp (f.pan.load (rx), -1.f, 1.f); f.pL = std::min (1.f, 1.f - p); f.pR = std::min (1.f, 1.f + p); f.g = g; f.calado = mudo;
         f.gL0 = f.gL; f.gR0 = f.gR; f.gL = passo (f.gL, g * f.pL, k); f.gR = passo (f.gR, g * f.pR, k);
         float a = 0, b = 0; picos (l, r, n, a, b); f.saidaM[0].anotar (a * std::max (f.gL0, f.gL)); f.saidaM[1].anotar (b * std::max (f.gR0, f.gR));

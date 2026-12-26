@@ -31,7 +31,7 @@ target_compile_definitions(MesaPA PRIVATE VERSAO_APP="${VERSAO}" MESA_REPO="${ME
   $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
   $<$<PLATFORM_ID:Linux>:JUCE_ALSA=0> $<$<PLATFORM_ID:Linux>:JUCE_USE_XRANDR=0> $<$<PLATFORM_ID:Linux>:JUCE_USE_XINERAMA=0>
   $<$<PLATFORM_ID:Linux>:JUCE_USE_XCURSOR=0> $<$<PLATFORM_ID:Linux>:JUCE_USE_XSHM=0> $<$<PLATFORM_ID:Linux>:JUCE_USE_XRENDER=0>)
-target_link_libraries(MesaPA PRIVATE MesaWeb juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_cryptography
+target_link_libraries(MesaPA PRIVATE MesaWeb juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_cryptography juce::juce_dsp
   PUBLIC juce::juce_recommended_config_flags)
 if(TESTES)
   juce_add_plugin(PlugTeste PRODUCT_NAME "PlugTeste" FORMATS VST3 PLUGIN_CODE Ptst PLUGIN_MANUFACTURER_CODE Tste)

@@ -48,6 +48,8 @@ DESFAZER: setas no alto ou Cmd+Z. Refazer: Cmd+Shift+Z. Sessao > Voltar para uma
 NUCLEOS: Ajustes > Nucleos. So divide quando ha carga.
 MIDI: Ajustes > MIDI. Aprender: botao direito no nome da faixa, ou dentro do atalho.
 GRAVAR E TOCAR: Ajustes. Grava cada entrada em um arquivo (Musica/Rack Live) e toca de volta no lugar das entradas.
+REC E PLAY: no alto, ao lado do SOLO (e no iPad). Botao direito neles, ou Ajustes > Gravar e tocar: contador, linha do tempo, trechos por musica e Separar em arquivos.
+MENOS LATENCIA: botao direito no plugin. "Menos latencia, mais processador" mede e so aplica se ganhar. "Desligar a compensacao" faz os outros canais pararem de esperar; o atraso do plugin continua no canal dele. Para medir todos: clique em LATENCIA TOTAL no alto.
 TESTAR ESTA SESSAO: Ajustes. Mede cada plugin e a mesa toda com ruido, sem som no P.A. O resultado fica em teste-da-sessao.txt.
 SE CAIR: reabre sozinha e diz qual plugin foi. Plugin que derruba ao abrir, ou que trava, fica de fora na volta; o que cai tocando, na segunda vez. Os ajustes ficam guardados. Os motivos ficam em ultima-queda.txt e quedas.xml.
 AJUSTE DE PLUGIN: guardado sozinho uns 2 segundos depois de soltar o controle.

@@ -31,9 +31,10 @@ struct Atualizador : J::Thread
         return false;
     }
     // Troca o programa depois que ele fechar; se a versao nova nao abrir em 40 s (3 min se ainda estiver carregando plugins), devolve a antiga.
+    // "abrindo" e renovado a cada plugin: 2 minutos sem avancar = travou. Abrir em modo seguro nao conta como ter dado certo.
     static J::String roteiro()
     {
-        return R"(#!/bin/bash
+        return R"sh(#!/bin/bash
 # $1 pid  $2 app instalado  $3 app novo  $4 pasta da anterior  $5 pasta de dados  $6 comando de abrir
 for i in $(seq 300); do kill -0 "$1" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$1" 2>/dev/null && exit 1
@@ -44,10 +45,10 @@ mkdir -p "$4.t"; rm -rf "$4.t/Mesa PA.app"
 mv "$2" "$4.t/Mesa PA.app" || { rm -rf "$TMP"; $ABRIR "$2"; exit 1; }
 mv "$TMP" "$2" || { mv "$4.t/Mesa PA.app" "$2"; $ABRIR "$2"; exit 1; }
 rm -f "$5/abriu-ok"; $ABRIR "$2"
-for i in $(seq 1800); do [ -f "$5/abriu-ok" ] && { rm -rf "$4"; mv "$4.t" "$4"; exit 0; }; [ "$i" -gt "${ESPERA:-400}" ] && [ ! -f "$5/abrindo" ] && break; sleep 0.1; done
+for i in $(seq 9000); do [ -f "$5/abriu-ok" ] && { rm -rf "$4"; mv "$4.t" "$4"; exit 0; }; [ "$i" -gt "${ESPERA:-400}" ] && [ -z "$(find "$5/abrindo" -mmin -${PARADO:-2} 2>/dev/null)" ] && break; sleep 0.1; done
 pkill -f "$2/Contents/MacOS/" ; sleep 0.5
 rm -f "$5"/rodando-* "$5/abrindo"; rm -rf "$2"; mv "$4.t/Mesa PA.app" "$2"; touch "$5/voltou-versao"; $ABRIR "$2"
-)";
+)sh";
     }
     // devolve vazio se deu certo; depois disso e so fechar o programa
     static J::String instalarAoFechar (const J::File& app)
