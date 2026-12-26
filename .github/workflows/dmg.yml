@@ -46,11 +46,26 @@ jobs:
           import os,base64
           d=os.environ['RUNNER_TEMP']; esc=lambda s:s.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
           print('::notice title=mac::'+esc(open(d+'/mac.txt',errors='replace').read()[-6000:]))
-          for n in ('mac1','mac2'):
-              p=d+'/md/'+n+'.jpg'
-              if os.path.exists(p):
-                  b=base64.b64encode(open(p,'rb').read()).decode()
-                  for k in range(0,len(b),50000): print(f'::notice title={n}-{k//50000}::'+b[k:k+50000])
+          PY
+      - name: Foto mac1
+        if: "!contains(github.event.head_commit.message, '[publicar]')"
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import os,base64
+          p=os.environ['RUNNER_TEMP']+'/md/mac1.jpg'
+          b=base64.b64encode(open(p,'rb').read()).decode() if os.path.exists(p) else ''
+          for k in range(0,len(b),4000): print(f'::notice title=mac1-{k//4000}::'+b[k:k+4000])
+          PY
+      - name: Foto mac2
+        if: "!contains(github.event.head_commit.message, '[publicar]')"
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import os,base64
+          p=os.environ['RUNNER_TEMP']+'/md/mac2.jpg'
+          b=base64.b64encode(open(p,'rb').read()).decode() if os.path.exists(p) else ''
+          for k in range(0,len(b),4000): print(f'::notice title=mac2-{k//4000}::'+b[k:k+4000])
           PY
       - name: Guardar versao de teste
         if: "!contains(github.event.head_commit.message, '[publicar]')"

@@ -119,7 +119,7 @@ void Rede::quadros (Cliente& c)
 }
 void Rede::mensagem (Cliente& c, const std::string& s)
 {
-    if (! J::CharPointer_UTF8::isValidString (s.data(), (int) s.size())) { c.fim = true; return; } auto v = J::JSON::parse (J::String::fromUTF8 (s.data(), (int) s.size())); const auto o = v["c"].toString(); if (o.isEmpty() || o == "oi") return;
+    if (! J::CharPointer_UTF8::isValidString (s.data(), (int) s.size())) { c.fim = true; return; } auto v = J::JSON::parse (J::String::fromUTF8 (s.data(), (int) s.size())); const auto o = v["c"].toString(); if (o == "oi") { if (c.entrou) quadro (c, "{\"t\":\"oi\"}", 10); return; } if (o.isEmpty()) return;      // responde daqui mesmo: o iPad sabe se caiu a rede ou se o programa esta ocupado
     if (! c.entrou)
     {
         auto diz = [&] (const char* t) { quadro (c, t, std::strlen (t)); }; if (o != "entrar") return; auto& e = erros[c.ip]; const auto t = J::Time::getMillisecondCounter(); if (e.first >= 5 && t - e.second < 60000) { diz (R"({"t":"espera"})"); return; } if (e.first >= 5) e.first = 0;
