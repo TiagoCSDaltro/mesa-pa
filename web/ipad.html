@@ -55,8 +55,8 @@ button.mudo{background:linear-gradient(#f0564d,#c4352d)!important;color:#fff}
 #ps{flex:1;overflow-y:auto;touch-action:pan-y;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));grid-auto-rows:auto;gap:8px;align-content:start;min-height:0;padding:1px}#ps .vz{grid-column:1/-1}
 .c{height:94px;position:relative;border-radius:9px;background:#1c222a;box-shadow:0 0 0 1px #0009;padding:7px 8px;display:flex;flex-direction:column;gap:6px}
 .c header{display:flex;gap:6px;align-items:center;height:24px}.c header span{flex:1;min-width:0;color:var(--fr);font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.c header b{font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}.c header button{width:34px;height:28px;background:none;box-shadow:none;color:#566270;font-size:19px;margin:-2px -4px -2px 0}.c header .on{color:var(--am)}
-.sl{flex:1;display:flex;gap:6px}.sl>button{width:44px;font-size:22px;font-weight:600}.ba{flex:1;position:relative;border-radius:7px;background:#07090c;overflow:hidden;touch-action:pan-y}.ba i{position:absolute;inset:0;right:auto;background:linear-gradient(#3aa9ea,#1f74a6)}.ba.peg{box-shadow:0 0 0 2px var(--az)}
-.op{flex:1;display:flex;gap:4px}.op button{flex:1;min-width:0;font-weight:600;font-size:13px;overflow:hidden;touch-action:manipulation}.op .on{background:linear-gradient(#2f9fe0,#1f74a6)}.op select{flex:1;font:600 16px -apple-system,system-ui;color:var(--tx);background:#36404c;border:0;border-radius:7px;padding:0 10px}
+.sl{flex:1;display:flex;gap:6px}.sl>button{width:44px;font-size:22px;font-weight:600}.ba{flex:1;position:relative;border-radius:7px;background:#07090c;overflow:hidden;touch-action:pan-y}.ba i{position:absolute;inset:0;right:auto;background:linear-gradient(#3aa9ea,#1f74a6)}.ba.mei:after{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff9}.ba.peg{box-shadow:0 0 0 2px var(--az)}
+.op{flex:1;display:flex;gap:4px}.op button{flex:1;min-width:0;font-weight:600;font-size:13px;overflow:hidden;touch-action:manipulation}.op .on{background:linear-gradient(#2f9fe0,#1f74a6)}.op select{flex:1;min-width:0;width:100%;font:600 16px -apple-system,system-ui;color:var(--tx);background:#36404c;border:0;border-radius:7px;padding:0 10px}
 #bger{height:48px;flex:none;font-weight:600}#bger.on{background:linear-gradient(#2b86bd,#1d638f)}
 .lg{grid-column:1/-1;align-self:end;margin:0;color:var(--fr);font-size:14px;font-weight:600}.c.co{grid-column:1/-1}.c header .px{width:auto;font-size:12px;font-weight:700;padding:0 9px;background:#36404c;color:var(--tx);margin:0}.c header .px.on{background:var(--am);color:#000}
 .dc{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;flex:1}.dc button{font-weight:700;font-size:15px}.dc .on{background:linear-gradient(#2f9fe0,#1f74a6)}
@@ -145,7 +145,7 @@ function geralCanal(){                                      // entrada, trim, sa
   const cx=(n,c)=>{const e=el('div','c '+(c||''),ps),h=el('header','',e);el('span','',h,n);return {e,h}};
   if(q.t===0){const a=cx('Entrada');selEnt(id,el('div','op',a.e))}
   const s=cx(q.t===2||q.t===4?'Saída da placa':'Sai para');selSai(id,el('div','op',s.e));
-  for(const [k,n,st] of [['trim','Trim',1/480],['alvo','Alvo do AutoTrim',1/80],['pan','Pan',1/100]]){if(k==='alvo'&&q.t!==0)continue;const a=cx(n);const b=el('b','',a.h),x=barra(a.e,st,0,v=>envia1(k,{c:k,i:id,v:+v.toFixed(4)}));GC[k]=d=>{b.textContent=d[1];x.por(d[0])};
+  for(const [k,n,st] of [['trim','Trim',1/480],['alvo','Alvo do AutoTrim',1/80],['pan','Pan',1/100]]){if(k==='alvo'&&q.t!==0)continue;const a=cx(n);const b=el('b','',a.h),x=barra(a.e,st,0,v=>envia1(k,{c:k,i:id,v:+v.toFixed(4)}),k==='pan');if(k==='pan'){const m=el('button','px',a.h,'Centro');m.onclick=()=>manda({c:'pan',i:id,v:.5})}GC[k]=d=>{b.textContent=d[1];x.por(d[0])};
     if(k==='trim'&&q.t===0){const f=el('button','px',a.h,'Ø');f.setAttribute('aria-label','Inverter fase');f.onclick=()=>manda({c:'fase',i:id,v:!(V[id]||[])[7]});const z=v=>f.classList.toggle('on',!!v[7]);L[id].push(z);V[id]&&z(V[id])}}
   if(q.t!==2&&q.t!==4){const a=cx('DCA','co'),o=el('div','dc',a.e);for(let k=0;k<10;k++){if(!faixas[401+k])continue;const b=el('button','',o,k+1);b.setAttribute('aria-label',faixas[401+k].n);b.onclick=()=>manda({c:'dca',i:id,k,v:!((V[id]||[])[8]>>k&1)});const z=v=>b.classList.toggle('on',!!(v[8]>>k&1));L[id].push(z);V[id]&&z(V[id])}}
   if(q.t!==4){GC.lg=el('p','lg',ps,'Mandadas');GC.ps=ps}GC.ch='';if(rt&&rt.i===id)rota(rt)
@@ -191,8 +191,8 @@ function controle(p,ps){
 }
 function envia1(k,o){enviaP[k]=o;if(!quadroP)quadroP=requestAnimationFrame(despachaP)}
 function despachaP(){quadroP=0;for(const k in enviaP)manda(enviaP[k]);enviaP={}}
-function barra(e,st,s,poe){                                 // barra que so anda arrastando de lado; − e + para o ajuste fino
-  const l=el('div','sl',e),me=el('button','',l,'−'),ba=el('div','ba',l),i=el('i','',ba),ma=el('button','',l,'+');let v=0,veio=null,q=null;const des=()=>{i.style.width=(v*100).toFixed(2)+'%'},vai=n=>{v=Math.max(0,Math.min(1,n));des();poe(v)};
+function barra(e,st,s,poe,meio){                                 // barra que so anda arrastando de lado; − e + para o ajuste fino
+  const l=el('div','sl',e),me=el('button','',l,'−'),ba=el('div','ba',l),i=el('i','',ba),ma=el('button','',l,'+');let v=0,veio=null,q=null;if(meio)ba.classList.add('mei');const des=()=>{if(meio){i.style.left=Math.min(v,.5)*100+'%';i.style.width=(Math.abs(v-.5)*100).toFixed(2)+'%'}else i.style.width=(v*100).toFixed(2)+'%'},vai=n=>{v=Math.max(0,Math.min(1,n));des();poe(v)};
   me.setAttribute('aria-label','Menos');ma.setAttribute('aria-label','Mais');me.onclick=()=>vai(v-st);ma.onclick=()=>vai(v+st);
   ba.onpointerdown=z=>{if(dentro&&!q)q={id:z.pointerId,x:z.clientX,v0:v,anda:false}};
   ba.onpointermove=z=>{if(!q||q.id!==z.pointerId)return;if(!dentro){q=null;ba.classList.remove('peg');return}let dx=z.clientX-q.x;if(!q.anda){if(Math.abs(dx)<7)return;q.anda=true;q.x+=dx>0?7:-7;dx=z.clientX-q.x;try{ba.setPointerCapture(z.pointerId)}catch(x){}ba.classList.add('peg')}

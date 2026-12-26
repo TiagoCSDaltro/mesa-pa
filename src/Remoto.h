@@ -60,7 +60,7 @@ struct Remoto : J::AsyncUpdater
     J::String contarRota (const Faixa& f)                  // trim, pan e mandadas do canal aberto
     {
         auto par = [] (double v, const J::String& x) { return "[" + J::String (v, 4) + "," + J::JSON::toString (J::var (x)) + "]"; }; const int q = J::roundToInt (f.pan * 100);
-        J::String s = "{\"t\":\"rota\",\"i\":" + J::String (f.id) + ",\"trim\":" + par (J::jlimit (0.0, 1.0, (emDb (f.trim) + 24) / 48), txtDb (emDb (f.trim)) + " dB") + ",\"pan\":" + par ((f.pan + 1) / 2, q == 0 ? J::String ("Centro") : (q < 0 ? "Esq " : "Dir ") + J::String (std::abs (q))) + ",\"alvo\":" + par (J::jlimit (0.0, 1.0, (f.alvoDb + 40) / 40.0), J::String (f.alvoDb.load(), 1) + " dB") + ",\"env\":["; J::String e, d;
+        J::String s = "{\"t\":\"rota\",\"i\":" + J::String (f.id) + ",\"trim\":" + par (J::jlimit (0.0, 1.0, (emDb (f.trim) + 24) / 48), txtDb (emDb (f.trim)) + " dB") + ",\"pan\":" + par ((f.pan + 1) / 2, q == 0 ? J::String ("C") : (q < 0 ? "Esq " : "Dir ") + J::String (std::abs (q))) + ",\"alvo\":" + par (J::jlimit (0.0, 1.0, (f.alvoDb + 40) / 40.0), J::String (f.alvoDb.load(), 1) + " dB") + ",\"env\":["; J::String e, d;
         for (auto& v : f.envios) e << (e.isEmpty() ? "" : ",") << "[" << v->destino << "," << J::String (dbParaFader (emDb (v->nivel)), 4) << ",\"" << txtDb (emDb (v->nivel)) << "\"," << (v->pre ? 1 : 0) << "]";
         for (auto t2 : { Tipo::fx, Tipo::bus, Tipo::matriz }) for (auto& o : m.motor.faixas) if (o->tipo == t2 && ! o->oculta && m.motor.podeEnviar (f.id, o->id) && ! std::any_of (f.envios.begin(), f.envios.end(), [&] (auto& v) { return v->destino == o->id; })) d << (d.isEmpty() ? "" : ",") << o->id;
         return s + e + "],\"dst\":[" + d + "]}";
