@@ -956,7 +956,7 @@ inline void FaixaUI::textos()
 }
 inline void FaixaUI::valores()
 {
-    auto p = [] (J::Slider& s, double v) { if (! s.isMouseButtonDown()) s.setValue (v, J::dontSendNotification); }; p (fader, emDb (f->fader)); p (pan, f->pan); mudo.setToggleState (f->mudo, J::dontSendNotification); solo.setToggleState (f->solo, J::dontSendNotification); fase.setToggleState (f->fase, J::dontSendNotification); if (! valor.isBeingEdited()) valor.setText (txtDb (fader.getValue()), J::dontSendNotification);
+    auto p = [] (J::Slider& s, double v) { if (! s.isMouseButtonDown()) s.setValue (v, J::dontSendNotification); }; p (fader, emDb (f->fader)); p (pan, f->pan); p (trim, emDb (f->trim)); repaint(); mudo.setToggleState (f->mudo, J::dontSendNotification); solo.setToggleState (f->solo, J::dontSendNotification); fase.setToggleState (f->fase, J::dontSendNotification); if (! valor.isBeingEdited()) valor.setText (txtDb (fader.getValue()), J::dontSendNotification);
 }
 inline void FaixaUI::medir()
 {
