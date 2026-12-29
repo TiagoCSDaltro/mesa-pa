@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   dmg:
-    runs-on: macos-15
+    runs-on: macos-15-intel      # os de chip Apple vivem sem vaga; o programa sai para os dois chips
     timeout-minutes: 45
     env:
       VERSAO: 0.2.${{ github.run_number }}
@@ -24,12 +24,13 @@ jobs:
         run: clang++ -std=c++20 -O2 -w testes/teste_motor.cpp -o "$RUNNER_TEMP/t" && SEG=5 "$RUNNER_TEMP/t"
       - name: Compilar
         run: |
-          cmake -S . -B "$RUNNER_TEMP/b" -DCMAKE_BUILD_TYPE=Release -DVERSAO="$VERSAO" -DMESA_REPO="$GITHUB_REPOSITORY" -DJUCE_DIR_LOCAL="$RUNNER_TEMP/JUCE"
+          cmake -S . -B "$RUNNER_TEMP/b" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DVERSAO="$VERSAO" -DMESA_REPO="$GITHUB_REPOSITORY" -DJUCE_DIR_LOCAL="$RUNNER_TEMP/JUCE"
           cmake --build "$RUNNER_TEMP/b" --target MesaPA -j "$(sysctl -n hw.ncpu)"
       - name: Fazer o DMG
         run: |
           APP="$(find "$RUNNER_TEMP/b/MesaPA_artefacts" -maxdepth 2 -name 'Rack Live.app' | head -1)"
           ls "$APP"/Contents/Resources/*.icns
+          lipo "$APP/Contents/MacOS/Rack Live" -verify_arch arm64 x86_64
           codesign --force --deep -s - "$APP"
           bash fazer_dmg.sh "$APP" "RackLive-$VERSAO.dmg"
           # ate a 0.2.18 o Atualizar so aceita "Mesa PA.app" dentro do zip
@@ -39,7 +40,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 4
         run: |
-          APP="$(find "$RUNNER_TEMP/b/MesaPA_artefacts" -maxdepth 2 -name 'Rack Live.app' | head -1)"; export MESA_DADOS="$RUNNER_TEMP/md"; mkdir -p "$MESA_DADOS"
+          APP="$(find "$RUNNER_TEMP/b/MesaPA_artefacts" -maxdepth 2 -name 'Rack Live.app' | head -1)"; export MESA_DADOS="$RUNNER_TEMP/md" MESA_PDF="$GITHUB_WORKSPACE/testes/roteiro.pdf"; mkdir -p "$MESA_DADOS"
           "$APP/Contents/MacOS/Rack Live" --teste-mac > "$RUNNER_TEMP/mac.txt" 2>&1 & P=$!; for i in $(seq 180); do kill -0 $P 2>/dev/null || break; sleep 1; done; kill -9 $P 2>/dev/null || true
           python3 - <<'PY'
           import os,base64
@@ -100,3 +101,26 @@ jobs:
       - name: Publicar
         if: contains(github.event.head_commit.message, '[publicar]')
         run: gh release create "v$VERSAO" "RackLive-$VERSAO.dmg" "RackLive-$VERSAO.zip" --target "$GITHUB_SHA" --title "Rack Live $VERSAO" --notes "$(git log -1 --pretty=%b | sed "s, *\[publicar\],,")"
+      - name: Guardar para a conferencia no chip Apple
+        uses: actions/upload-artifact@v4
+        with:
+          name: zip
+          path: RackLive-*.zip
+          retention-days: 3
+  # Quando aparece um Mac de chip Apple: abre o mesmo programa nele e repete os testes. Nao segura a publicacao.
+  chip-apple:
+    needs: dmg
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: zip }
+      - name: Testar
+        run: |
+          mkdir v; ditto -x -k RackLive-*.zip v; E="v/Mesa PA.app/Contents/MacOS/Rack Live"; uname -m; codesign --verify --deep "v/Mesa PA.app"
+          clang++ -std=c++20 -O2 -w testes/teste_motor.cpp -o t && SEG=5 ./t
+          export MESA_DADOS="$RUNNER_TEMP/md" MESA_PDF="$GITHUB_WORKSPACE/testes/roteiro.pdf"; mkdir -p "$MESA_DADOS"
+          "$E" --teste-mac > mac.txt 2>&1 & P=$!; for i in $(seq 180); do kill -0 $P 2>/dev/null || break; sleep 1; done; kill -9 $P 2>/dev/null || true
+          python3 -c "print('::notice title=arm::'+open('mac.txt',errors='replace').read()[-6000:].replace('%','%25').replace('\n','%0A'))"
+          grep -q '^0 falha(s)' mac.txt
