@@ -663,7 +663,8 @@ public:
         modo = i; canal = -1; refazerDepois();
     }
     int abaCenas = 0; void irMomento (int k) { if (k < 0 || k >= (int) m.roteiro.size()) { avisar (m.roteiro.empty() ? U ("O roteiro está vazio. Monte em Cenas > Roteiro do culto.") : U ("Fim do roteiro."), 3000); return; } const auto r = m.irMomento (k); textos(); verRoteiro(); avisar (m.nomeDoMomento (k) + (r.aviso.isEmpty() ? J::String() : ".  " + r.aviso), r.aviso.isEmpty() ? 2500 : 7000); }
-    void verRoteiro(); void abrirSinal(); void cacaNaPagina (bool on) { for (auto& f : daPagina (m.pagina)) if (f->tipo == Tipo::canal) f->caca = on && (Mesa::batizado (*f) || f->entradaL >= 0); m.caca.ver (m.todas()); m.sujo = true; textos(); }
+    void salvarMomento (bool vai) { const int k = m.rotAtual, n = m.salvarVolumes (k); if (k < 0) return; if (n == 0) { avisar (U ("Esta música não tem ninguém com microfone para salvar. Veja Vozes do culto."), 5000); if (! vai) return; } if (vai && k + 1 < (int) m.roteiro.size()) irMomento (k + 1); else { verRoteiro(); if (n) avisar ("Volume salvo em " + m.nomeDoMomento (k) + ".", 2500); } }
+    void medirRoteiro(); void verRoteiro(); void abrirSinal(); void cacaNaPagina (bool on) { for (auto& f : daPagina (m.pagina)) if (f->tipo == Tipo::canal) f->caca = on && (Mesa::batizado (*f) || f->entradaL >= 0); m.caca.ver (m.todas()); m.sujo = true; textos(); }
     void carregarCena (int k) { m.fez ("carregar cena"); const int f = m.carregarCena (k); if (f < 0) { avisar (U ("Essa cena não existe."), 3000); return; } textos(); if (folha) folha->repaint(); avisar ("Cena: " + m.cenas[(size_t) k].nome + (f ? U ("   (") + J::String (f) + U (" plugins da cena não estão mais no canal)") : J::String()), 3000); }
     void executar (int i)
     {
@@ -1041,7 +1042,7 @@ public:
         m.verSom(); passoArrasto(); m.lerNiveis(); if (aposNiveis) aposNiveis(); { const auto t = J::Time::getMillisecondCounter(); m.passoTom (t); if (conta % 2 == 0) m.passoElos (t); }
         if (! m.tomNaoFoi.empty()) { J::StringArray q; for (auto& f : m.todas()) for (auto& i : f->inserts) if (std::find (m.tomNaoFoi.begin(), m.tomNaoFoi.end(), i) != m.tomNaoFoi.end()) q.addIfNotAlreadyThere (U (rotulo (*f).c_str())); m.tomNaoFoi.clear(); if (q.size()) avisar (U ("O tom NÃO mudou em: ") + q.joinIntoString (", ") + ".", 6000); }
         if (conta % 2 == 0) m.analise.passo (m.motor.olho, m.motor.taxa());
-        for (auto& c : cartoes) c->medir(); if (mestre) mestre->medir(); if (painel) painel->medir(); if (auto* q = dynamic_cast<FolhaViva*> (folha.get())) q->medir(); lado.medir(); mudos.medir(); if (conta % 10 == 0) m.motor.refazerSolo(); verSolo();
+        for (auto& c : cartoes) c->medir(); if (mestre) mestre->medir(); if (painel) painel->medir(); if (auto* q = dynamic_cast<FolhaViva*> (folha.get())) q->medir(); medirRoteiro(); lado.medir(); mudos.medir(); if (conta % 10 == 0) m.motor.refazerSolo(); verSolo();
         if (conta % 3 == 0) for (auto* a : botoes) a->repaint();
         if (some && J::Time::getMillisecondCounter() > some) { some = 0; aviso.setVisible (false); resized(); }
         if (m.pend.size() && conta % 2 == 0)             // voltando de uma queda: o som ja passa, os plugins entram um por um
@@ -1077,6 +1078,7 @@ public:
 #include "PainelRoteiro.h"
 inline std::unique_ptr<J::Component> criarCenas (Mesa& m, Tela& t, int& aba, std::function<std::unique_ptr<J::Component>()> cenas) { J::Component::SafePointer<Tela> s (&t); return std::make_unique<PainelCenasRoteiro> (aba, aba ? std::make_unique<PainelRoteiro> (m, t) : cenas(), [s] { if (s) s->refazerDepois(); }); }
 inline void Tela::verRoteiro() { if (auto* q = dynamic_cast<PainelCenasRoteiro*> (folha.get())) q->atualizar(); lado.repaint(); }
+inline void Tela::medirRoteiro() { if (auto* q = dynamic_cast<PainelCenasRoteiro*> (folha.get())) if (auto* z = dynamic_cast<PainelRoteiro*> (q->d.get())) z->medir(); }
 inline void Tela::abrirSinal() { if (jSinal) { jSinal->toFront (true); return; } jSinal = new JanelaSolta ("Teste de sinal no MASTER", new PainelSinal (m), false); }
 inline std::unique_ptr<J::Component> criarPatch (Mesa& m, Tela& t, int& aba, const std::vector<FaixaPtr>& fs) { return std::make_unique<PainelPatch> (m, t, aba, fs); }
 inline PainelRotas* Tela::rotas() const { auto* q = dynamic_cast<PainelPatch*> (folha.get()); return q ? q->rot.get() : nullptr; }

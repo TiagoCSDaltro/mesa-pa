@@ -114,13 +114,15 @@ struct Remoto : J::AsyncUpdater
             else if (o == "rotNovo") { m.roteiro.push_back ({}); m.sujo = true; t.verRoteiro(); }
             else if (o == "rotCala") { m.rotCala = (bool) d["v"]; m.sujo = true; t.verRoteiro(); }
             else if (o == "rotInicio") { m.rotAtual = -1; m.sujo = true; t.verRoteiro(); }
-            else if (o == "rotLimpa") { m.roteiro.clear(); m.rotAtual = -1; m.sujo = true; t.verRoteiro(); }
+            else if (o == "rotLimpa") { m.limparRoteiro(); t.verRoteiro(); tudo = true; }
+            else if (o == "rotVoz") { const auto n = d["n"].toString(); if (d["k"].isInt()) m.porVoz (n, (int) d["k"]); else m.tirarVoz (n); t.verRoteiro(); tudo = true; }
+            else if (o == "rotSalva" && d["k"].isInt()) { if ((int) d["k"] == m.rotAtual) { if (m.salvarVolumes (m.rotAtual) == 0) aviso (p.cliente, U ("Esta música não tem ninguém com microfone para salvar.")); else if (! (bool) d["v"]) aviso (p.cliente, "Volume salvo em " + m.nomeDoMomento (m.rotAtual) + "."); if ((bool) d["v"] && m.rotAtual + 1 < (int) m.roteiro.size()) t.irMomento (m.rotAtual + 1); t.verRoteiro(); tudo = true; } }
             else if (o == "rotEd" && d["k"].isInt() && (int) d["k"] >= 0 && (int) d["k"] < (int) m.roteiro.size())
             {
                 const int k = d["k"]; auto& a = m.roteiro[(size_t) k]; const auto q = d["q"].toString(); auto& v2 = d["v"];
                 if (q == "nome") a.nome = v2.toString().trim().substring (0, 80); else if (q == "nota") a.nota = v2.toString().substring (0, 200); else if (q == "cena") a.cena = v2.toString(); else if (q == "tom" && v2.isInt()) a.tom = J::jlimit (-1, 24, (int) v2); else if (q == "bpm") { const double b = (double) v2; a.bpm = b >= 30 && b <= 300 ? b : 0; }
                 else if (q == "canta" && v2.isArray()) { a.canta.clear(); for (auto& z : *v2.getArray()) if (z.isInt()) if (auto f2 = m.motor.achar ((int) z); f2 && f2->tipo == Tipo::canal) a.canta.push_back (z); }
-                else if (q == "apaga") m.apagarMomento (k); else if (q == "dobra") { auto c = a; m.roteiro.insert (m.roteiro.begin() + k + 1, c); if (m.rotAtual > k) ++m.rotAtual; }
+                else if (q.startsWith ("voz") && q.length() == 4) { const int i2 = q.getLastCharacter() - 48; if (i2 >= 0 && i2 < 3) { const auto n = v2.toString().trim().substring (0, 40); a.voz[(size_t) i2] = n; if (n.isNotEmpty() && ! std::any_of (m.vozes.begin(), m.vozes.end(), [&] (auto& z) { return z.nome.equalsIgnoreCase (n); })) m.porVoz (n, -1); if (k == m.rotAtual) m.nomearVozes(); tudo = true; } } else if (q == "volApaga") a.vol.clear(); else if (q == "apaga") m.apagarMomento (k); else if (q == "dobra") { auto c = a; m.roteiro.insert (m.roteiro.begin() + k + 1, c); if (m.rotAtual > k) ++m.rotAtual; }
                 else if (q == "move" && v2.isInt()) { const int b = k + ((int) v2 < 0 ? -1 : 1); if (b >= 0 && b < (int) m.roteiro.size()) { std::swap (m.roteiro[(size_t) k], m.roteiro[(size_t) b]); if (m.rotAtual == k) m.rotAtual = b; else if (m.rotAtual == b) m.rotAtual = k; } }
                 m.sujo = true; t.verRoteiro();
             }
@@ -190,7 +192,7 @@ struct Remoto : J::AsyncUpdater
     int donoSinal = 0, vistoCaca = 0; J::uint32 tSinal = 0; J::String ultLu, ultRot;
     J::String contarRoteiro()
     {
-        auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "rot"); o->setProperty ("em", m.rotAtual); o->setProperty ("cala", m.rotCala); J::Array<J::var> l, tn; for (int k = 0; k < (int) m.roteiro.size() && k < 100; ++k) { auto& a = m.roteiro[(size_t) k]; J::Array<J::var> e, c; for (int i : a.canta) c.add (i); e.add (a.nome); e.add (a.cena); e.add (a.nota); e.add (a.tom); e.add (a.bpm); e.add (c); e.add (m.nomeDoMomento (k)); e.add (m.quemCanta (a)); e.add (a.cena.isEmpty() || m.acharCena (a.cena) >= 0); l.add (e); } o->setProperty ("m", l); for (int k = 0; k <= 24; ++k) tn.add (tom::nome (k, true)); o->setProperty ("tons", tn); return J::JSON::toString (r, true);
+        auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "rot"); o->setProperty ("em", m.rotAtual); o->setProperty ("cala", m.rotCala); J::Array<J::var> l, tn; for (int k = 0; k < (int) m.roteiro.size() && k < 100; ++k) { auto& a = m.roteiro[(size_t) k]; J::Array<J::var> e, c; for (int i : a.canta) c.add (i); e.add (a.nome); e.add (a.cena); e.add (a.nota); e.add (a.tom); e.add (a.bpm); e.add (c); e.add (m.nomeDoMomento (k)); e.add (m.quemCanta (a)); e.add (a.cena.isEmpty() || m.acharCena (a.cena) >= 0); J::Array<J::var> vz; for (auto& z : a.voz) vz.add (z); e.add (vz); e.add (m.textoVol (a)); e.add (k == m.rotAtual && m.volumeMudou (k)); l.add (e); } J::Array<J::var> gv; for (auto& v : m.vozes) { J::Array<J::var> z; z.add (v.nome); z.add (v.canal); z.add (v.antes); gv.add (z); } o->setProperty ("vz", gv); o->setProperty ("m", l); for (int k = 0; k <= 24; ++k) tn.add (tom::nome (k, true)); o->setProperty ("tons", tn); return J::JSON::toString (r, true);
     }
     std::map<int, J::uint32> vendoP; std::map<int, J::String> patchAnt;
     J::String contarPatch()
