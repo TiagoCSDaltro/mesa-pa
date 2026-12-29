@@ -1,0 +1,13 @@
+name: medir
+on: { push: { branches: [prova-pdf] } }
+jobs:
+  medir:
+    runs-on: macos-15-intel
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          clang++ -fobjc-arc -framework PDFKit -framework Cocoa -framework Quartz testes/medir_pdf.mm -o m
+          for f in testes/roteiro.pdf testes/pdfs/*.pdf; do ./m $f > s.txt; python3 -c "
+          import sys;t=open('s.txt').read().replace('%','%25').replace('\n','%0A');n=sys.argv[1].split('/')[-1]
+          for k in range(0,len(t),3500): print(f'::notice title={n}#{k//3500}::'+t[k:k+3500])" $f; done
