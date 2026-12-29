@@ -50,7 +50,7 @@ struct Remoto : J::AsyncUpdater
     void guardar() { J::XmlElement e ("REMOTO"); e.setAttribute ("ligado", ligado); e.setAttribute ("porta", porta); e.setAttribute ("senha", senha); e.setAttribute ("chave", chave); gravarSeguro (e, arq()); }
     void por (bool on) { ligado = on; erro.clear(); if (on) erro = rede.ligar (porta, senha, chave); else rede.desligar(); esquecer(); guardar(); }
     void novaSenha() { senha = Rede::sorteio (6, true); chave = Rede::sorteio (40, false); por (ligado); }      // desconecta todos
-    void esquecer() { vendo.clear(); vez.clear(); ant.clear(); fita.clear(); mesa.clear(); geral.clear(); abertos.clear(); vendoP.clear(); patchAnt.clear(); }
+    void esquecer() { vendo.clear(); vez.clear(); ant.clear(); fita.clear(); mesa.clear(); geral.clear(); abertos.clear(); vendoP.clear(); patchAnt.clear(); ultLu.clear(); ultRot.clear(); }
 
     void handleAsyncUpdate() override
     {
@@ -58,7 +58,7 @@ struct Remoto : J::AsyncUpdater
         while (rede.pegar (p))
         {
             auto& d = p.dados; const auto o = d["c"].toString(); const int i = d["i"].isInt() ? (int) d["i"] : -1; const double v = (double) d["v"]; auto f = m.motor.achar (i); if (f && f->oculta) f = nullptr;
-            if (o == "novo") { if (m.avisoQueda.isNotEmpty() && J::Time::getMillisecondCounter() - nasceu < 600000) rede.mandar (p.cliente, "{\"t\":\"queda\",\"k\":" + J::JSON::toString (J::var (J::String (nasceu) + J::String (m.nQueda))) + ",\"a\":" + J::JSON::toString (J::var (m.tituloQueda)) + ",\"m\":" + J::JSON::toString (J::var (m.avisoQueda)) + "}"); rede.mandar (p.cliente, contarMesa()); rede.mandar (p.cliente, contarFita()); rede.mandar (p.cliente, contarGeral()); rede.mandar (p.cliente, "{\"t\":\"v\",\"f\":{" + juntar (true) + "}}"); }
+            if (o == "novo") { if (m.avisoQueda.isNotEmpty() && J::Time::getMillisecondCounter() - nasceu < 600000) rede.mandar (p.cliente, "{\"t\":\"queda\",\"k\":" + J::JSON::toString (J::var (J::String (nasceu) + J::String (m.nQueda))) + ",\"a\":" + J::JSON::toString (J::var (m.tituloQueda)) + ",\"m\":" + J::JSON::toString (J::var (m.avisoQueda)) + "}"); rede.mandar (p.cliente, contarMesa()); rede.mandar (p.cliente, contarFita()); rede.mandar (p.cliente, contarGeral()); rede.mandar (p.cliente, contarRoteiro()); ultLu.clear(); rede.mandar (p.cliente, "{\"t\":\"v\",\"f\":{" + juntar (true) + "}}"); }
             else if (o == "ver") { auto& l = vendo[p.cliente]; l.clear(); if (auto* a = d["ids"].getArray()) for (auto& x : *a) if (l.size() < 80) l.push_back ((int) x); vez[p.cliente] = (int) d["k"]; }
             else if (o == "fader" && f && std::isfinite (v)) { f->fader = ganho (faderParaDb (J::jlimit (0.0, 1.0, v))); m.sujo = true; mexidas.insert (i); }
             else if (o == "mudo" && f) { f->mudo = (bool) d["v"]; m.sujo = true; tudo = true; }
@@ -110,6 +110,25 @@ struct Remoto : J::AsyncUpdater
             else if (o == "lista") mandarLista (p.cliente);
             else if (o == "foto") mandarFoto (p.cliente, d["id"].toString());
             else if (o == "por" && f && f->tipo != Tipo::dca) { auto k = porId.find (d["id"].toString()); std::shared_ptr<Insert> n; J::String e; if (k == porId.end()) e = U ("Plugin não encontrado neste Mac."); else t.colocarPlugin (f, k->second, e, n); if (n) { t.fotografarEscondido (n); const auto x = contarCanal (*f); auto& a = abertos[p.cliente]; if (a.faixa == i) { a.rack = x; rede.mandar (p.cliente, x); } rede.mandar (p.cliente, "{\"t\":\"posto\",\"u\":" + J::String (n->uid) + "}"); } else aviso (p.cliente, e); }
+            else if (o == "rotIr" && d["k"].isInt()) { if (m.nomeDoMomento (d["k"]) == d["n"].toString()) t.irMomento (d["k"]); tudo = true; }      // o nome confere: a lista pode ter mudado
+            else if (o == "rotNovo") { m.roteiro.push_back ({}); m.sujo = true; t.verRoteiro(); }
+            else if (o == "rotCala") { m.rotCala = (bool) d["v"]; m.sujo = true; t.verRoteiro(); }
+            else if (o == "rotInicio") { m.rotAtual = -1; m.sujo = true; t.verRoteiro(); }
+            else if (o == "rotLimpa") { m.roteiro.clear(); m.rotAtual = -1; m.sujo = true; t.verRoteiro(); }
+            else if (o == "rotEd" && d["k"].isInt() && (int) d["k"] >= 0 && (int) d["k"] < (int) m.roteiro.size())
+            {
+                const int k = d["k"]; auto& a = m.roteiro[(size_t) k]; const auto q = d["q"].toString(); auto& v2 = d["v"];
+                if (q == "nome") a.nome = v2.toString().trim().substring (0, 80); else if (q == "nota") a.nota = v2.toString().substring (0, 200); else if (q == "cena") a.cena = v2.toString(); else if (q == "tom" && v2.isInt()) a.tom = J::jlimit (-1, 24, (int) v2); else if (q == "bpm") { const double b = (double) v2; a.bpm = b >= 30 && b <= 300 ? b : 0; }
+                else if (q == "canta" && v2.isArray()) { a.canta.clear(); for (auto& z : *v2.getArray()) if (z.isInt()) if (auto f2 = m.motor.achar ((int) z); f2 && f2->tipo == Tipo::canal) a.canta.push_back (z); }
+                else if (q == "apaga") m.apagarMomento (k); else if (q == "dobra") { auto c = a; m.roteiro.insert (m.roteiro.begin() + k + 1, c); if (m.rotAtual > k) ++m.rotAtual; }
+                else if (q == "move" && v2.isInt()) { const int b = k + ((int) v2 < 0 ? -1 : 1); if (b >= 0 && b < (int) m.roteiro.size()) { std::swap (m.roteiro[(size_t) k], m.roteiro[(size_t) b]); if (m.rotAtual == k) m.rotAtual = b; else if (m.rotAtual == b) m.rotAtual = k; } }
+                m.sujo = true; t.verRoteiro();
+            }
+            else if (o == "caca" && f && f->tipo != Tipo::dca) { m.porCaca (f, (bool) d["v"]); tudo = true; }
+            else if (o == "corta" && f && f->tipo != Tipo::dca && std::isfinite (v) && v >= 40 && v <= 18000) { const float g = m.cortarAqui (f, (float) v); aviso (p.cliente, g < 0 ? "Cortei " + txtHz (v) + " (" + J::String (g, 0) + " dB)." : U ("Já está no máximo de cortes.")); }
+            else if (o == "solta" && f) { const double h = d["h"]; for (int k = 0; k < motor::Cortes::N; ++k) if (const float z = f->cortes.v[(size_t) k].hz; z > 0 && std::abs (z - h) < 1) m.soltarCorte (*f, k); }      // pela frequencia: a ordem pode ter mudado
+            else if (o == "volZera") m.vol.zerar();
+            else if (o == "sinal") { auto& s = m.motor.sinal; if (d["db"].isInt() || d["db"].isDouble()) s.db = J::jlimit (-70.f, -10.f, (float) (double) d["db"]); if (d["hz"].isInt() || d["hz"].isDouble()) s.hz = J::jlimit (20.f, 20000.f, (float) (double) d["hz"]); if (d["l"].isInt()) s.lado = J::jlimit (0, 2, (int) d["l"]); if (d["v"].isInt()) { const int k = J::jlimit (0, 4, (int) d["v"]); m.fez ("teste de sinal"); s.tipo = k; donoSinal = k ? p.cliente : 0; } if (donoSinal == p.cliente) tSinal = J::Time::getMillisecondCounter(); }
             else if (o == "patchVe") { vendoP[p.cliente] = J::Time::getMillisecondCounter(); if ((bool) d["v"]) patchAnt.erase (p.cliente); }
             else if (o == "patchEnt" && f && f->tipo == Tipo::canal && d["a"].isInt() && d["b"].isInt()) { const int a = d["a"], b = d["b"], q = nomes (true).size(); if (a >= -1 && a < q && b >= -1 && b < q) { m.fez ("patch"); m.motor.definirEntrada (*f, a, a < 0 ? -1 : b); m.sujo = true; tudo = true; } }
             else if (o == "patchSai" && f && f->tipo != Tipo::canal && f->tipo != Tipo::dca && d["v"].isInt()) { const int a = d["v"]; if (a >= -1 && a < nomes (false).size()) { m.fez ("patch"); f->saidaFis = a; m.sujo = true; tudo = true; } }
@@ -139,7 +158,7 @@ struct Remoto : J::AsyncUpdater
     J::String contarBasico (const Faixa& f) { J::String s = "{\"t\":\"bas\",\"i\":" + J::String (f.id) + ",\"v\":["; for (int k = 0; k < Basico::total; ++k) { const float v = f.basico.p[(size_t) k]; s << (k ? "," : "") << "[" << J::String (basicoPara (k, v), 4) << "," << J::JSON::toString (J::var (txtBasico (k, v))) << "," << J::String (v, 3) << "]"; } return s + "]}"; }
     J::String contarExtra (const Faixa& f)
     {
-        J::String s = "{\"t\":\"ext\",\"i\":" + J::String (f.id) + ",\"mono\":" + (f.mono ? "1" : "0") + ",\"at\":" + J::String (f.atrasoMs.load(), 1) + ",\"lim\":" + (f.limLig ? "1" : "0") + ",\"ldb\":" + J::String (f.limDb.load(), 1) + ",\"ch\":{", c; J::String fo;
+        J::String s = "{\"t\":\"ext\",\"i\":" + J::String (f.id) + ",\"mono\":" + (f.mono ? "1" : "0") + ",\"at\":" + J::String (f.atrasoMs.load(), 1) + ",\"lim\":" + (f.limLig ? "1" : "0") + ",\"ldb\":" + J::String (f.limDb.load(), 1) + ",\"ca\":" + (f.caca ? "1" : "0") + ",\"cq\":\"" + Mesa::textoCortes (f) + "\",\"ch\":{", c; J::String fo;
         for (auto& i : f.inserts) if (plug (i)->aceitaChave()) c << (c.isEmpty() ? "" : ",") << "\"" << i->uid.load() << "\":" << i->chave; if (c.isNotEmpty()) for (auto& o : m.motor.faixas) if (o->id != f.id && (o->tipo != Tipo::canal || o->entradaL >= 0) && m.motor.podeChave (f.id, o->id)) fo << (fo.isEmpty() ? "" : ",") << o->id; return s + c + "},\"fo\":[" + fo + "]}";
     }
     void passoEspelho (int c, Aberto& a, J::uint32 agora)
@@ -167,6 +186,11 @@ struct Remoto : J::AsyncUpdater
         for (auto& v : f.envios) e << (e.isEmpty() ? "" : ",") << "[" << v->destino << "," << J::String (dbParaFader (emDb (v->nivel)), 4) << ",\"" << txtDb (emDb (v->nivel)) << "\"," << (v->pre ? 1 : 0) << "]";
         for (auto t2 : { Tipo::fx, Tipo::bus, Tipo::matriz }) for (auto& o : m.motor.faixas) if (o->tipo == t2 && ! o->oculta && m.motor.podeEnviar (f.id, o->id) && ! std::any_of (f.envios.begin(), f.envios.end(), [&] (auto& v) { return v->destino == o->id; })) d << (d.isEmpty() ? "" : ",") << o->id;
         return s + e + "],\"dst\":[" + d + "]}";
+    }
+    int donoSinal = 0, vistoCaca = 0; J::uint32 tSinal = 0; J::String ultLu, ultRot;
+    J::String contarRoteiro()
+    {
+        auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "rot"); o->setProperty ("em", m.rotAtual); o->setProperty ("cala", m.rotCala); J::Array<J::var> l, tn; for (int k = 0; k < (int) m.roteiro.size() && k < 100; ++k) { auto& a = m.roteiro[(size_t) k]; J::Array<J::var> e, c; for (int i : a.canta) c.add (i); e.add (a.nome); e.add (a.cena); e.add (a.nota); e.add (a.tom); e.add (a.bpm); e.add (c); e.add (m.nomeDoMomento (k)); e.add (m.quemCanta (a)); e.add (a.cena.isEmpty() || m.acharCena (a.cena) >= 0); l.add (e); } o->setProperty ("m", l); for (int k = 0; k <= 24; ++k) tn.add (tom::nome (k, true)); o->setProperty ("tons", tn); return J::JSON::toString (r, true);
     }
     std::map<int, J::uint32> vendoP; std::map<int, J::String> patchAnt;
     J::String contarPatch()
@@ -222,6 +246,9 @@ struct Remoto : J::AsyncUpdater
     {
         bater(); if (! ligado) return; auto cs = rede.clientes(); if (cs.empty()) { if (! vendo.empty()) { esquecer(); t.fecharEspelho(); } return; } ++conta;
         for (auto& f : m.todas()) { auto& p = pico[f->id]; p[0] = std::max ({ p[0], f->vis[0], f->vis[1] }); p[1] = std::max ({ p[1], f->vis[2], f->vis[3] }); }
+        if (donoSinal && (m.motor.sinal.tipo == 0 || J::Time::getMillisecondCounter() - tSinal > 6000)) { m.motor.sinal.tipo = 0; donoSinal = 0; }      // o iPad sumiu com o ruido ligado: para sozinho
+        if (conta % 15 == 0) { const auto x = "{\"t\":\"lu\",\"s\":" + J::String (m.vol.s, 1) + ",\"d\":" + J::String (m.vol.dia, 1) + ",\"x\":" + J::String (m.vol.maior, 1) + ",\"m\":" + J::String (m.vol.m, 1) + ",\"si\":" + J::String (m.motor.sinal.tipo.load()) + ",\"sl\":" + J::String (m.motor.sinal.lado.load()) + ",\"sd\":" + J::String (m.motor.sinal.db.load(), 0) + ",\"sh\":" + J::String (m.motor.sinal.hz.load(), 0) + ",\"av\":" + J::JSON::toString (J::var (m.motor.sinal.tipo > 0 ? m.avisoSinal() : J::String())) + "}"; if (x != ultLu) { ultLu = x; rede.mandar (0, x); } }
+        if (conta % 8 == 0) { auto x = contarRoteiro(); if (x != ultRot) { ultRot = x; rede.mandar (0, x); } } if (t.nAvisoCaca != vistoCaca) { vistoCaca = t.nAvisoCaca; aviso (0, t.avisoCaca); }
         if (vendoP.size()) { const auto t2 = J::Time::getMillisecondCounter(); for (auto i = vendoP.begin(); i != vendoP.end();) if (t2 - i->second > 6000) { patchAnt.erase (i->first); i = vendoP.erase (i); } else ++i; }
         if (vendoP.size() && conta % 3 == 0)
         {

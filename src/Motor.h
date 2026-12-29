@@ -21,6 +21,8 @@
 #endif
 #include "Basico.h"
 #include "Espectro.h"
+#include "Cacador.h"
+#include "Volume.h"
 #include <pthread.h>
 
 namespace motor
@@ -179,6 +181,7 @@ struct Faixa
     std::vector<std::shared_ptr<Insert>> inserts;
     std::vector<std::shared_ptr<Envio>> envios;
     std::shared_ptr<Envio> principal = std::make_shared<Envio>();
+    Cortes cortes; std::atomic<bool> caca { false };      // cacar microfonia: cortes estreitos desta faixa, e se procura sozinho
     bool safe = false;                              // cenas nao mexem nesta faixa
     bool oculta = false;                            // DCA excluido da mesa
     std::atomic<bool> aguarda { false };             // efeito esperando o plugin abrir: calado, para nao dobrar o som seco
@@ -399,6 +402,7 @@ public:
     }
     double taxa() const { return sr; } int blocoAtual() const { return bloco; }
 
+    VolumeRT volume; Gerador sinal; std::vector<float> sL = std::vector<float> (kBlocoMax), sR = std::vector<float> (kBlocoMax);
     Escuta olho; std::array<Lupa, 4> lupas; std::function<void (const float*, const float*, const float*, const float*, int)> aLado;      // o que os analisadores escutam: o P.A. pronto e ate 4 faixas. aLado: copia para a saida a parte (antes e depois do fader)
     std::atomic<float> teto { 1.f };                 // enquanto os plugins voltam depois de uma queda, o P.A. fica mais baixo
     std::vector<FaixaPtr> faixas; FaixaPtr master; std::array<FaixaPtr, kDcas> dca;   // dca nunca troca de objeto
@@ -487,11 +491,11 @@ private:
             auto& f = *no.f; const int c = f.saidaFis.load (rx);
             if (const bool pa = &f == master.get(); c >= 0 || pa)
             {
-                const float *l = f.l.data(), *r = f.r.data();
+                const float *l = f.l.data(), *r = f.r.data(); if (pa && sinal.ativo()) { std::copy_n (l, n, sL.data()); std::copy_n (r, n, sR.data()); sinal.por (sL.data(), sR.data(), n, sr); l = sL.data(); r = sR.data(); }
                 for (int i = 0; i < n; ++i) { const float x = (float) (i + 1) / (float) n, ab = abre0 + (abre - abre0) * x; tl[i] = l[i] * (f.gL0 + (f.gL - f.gL0) * x) * ab; tr[i] = r[i] * (f.gR0 + (f.gR - f.gR0) * x) * ab; }
                 if (no.atr && f.tipo != Tipo::canal) { no.atr->gravar (tl, tr, n); no.atr->ler (tl, tr, n, no.espera + (int) std::lround (f.atrasoMs.load (rx) * sr / 1000), f.atrAtual); no.atr->avancar (n); }
                 if (f.limLig.load (rx)) limitar (f, tl, tr, n); else f.limG = 1.f;
-                if (pa) { olho.gravar (tl, tr, n); if (aLado) aLado (l, r, tl, tr, n); } if (c >= 0)
+                if (pa) { olho.gravar (tl, tr, n); volume.gravar (tl, tr, n, sr); if (aLado) aLado (l, r, tl, tr, n); } if (c >= 0)
                 for (int i = 0; i < n; ++i) { if (c < nOut && out[c]) out[c][ini + i] += tl[i]; if (c + 1 < nOut && out[c + 1]) out[c + 1][ini + i] += tr[i]; }
             }
             const float fo = passo (f.gFone, f.noFone.load (rx) ? 1.f : 0.f, pK);
@@ -556,6 +560,7 @@ private:
         }
         for (auto& z : lupas) if (z.id.load (rx) == f.id) z.antes.gravar (l, r, n);
         f.basico.processar (l, r, n, sr);
+        f.cortes.processar (l, r, n, sr);
         for (auto& z : lupas) if (z.id.load (rx) == f.id && ! z.onde.load (rx)) z.depois.gravar (l, r, n);
 
         for (size_t i = 0; i < no.ins.size(); ++i)
