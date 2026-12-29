@@ -185,6 +185,7 @@ inline std::string rotulo (const Faixa& f)            // sem nome dado pelo usua
 
 #include "Midi.h"
 #include "Gravador.h"
+#include "Lado.h"
 class Mesa : public J::AudioIODeviceCallback, private J::ChangeListener, private J::Timer
 {
 public:
@@ -194,13 +195,15 @@ public:
 
     Mesa()
     {
+        motor.aLado = [this] (const float* a, const float* b, const float* c, const float* e, int n) { if (lado.posFader.load (std::memory_order_relaxed)) lado.gravar (c, e, n); else lado.gravar (a, b, n); };
         J::addDefaultFormatsToManager (formatos);
         if (auto x = J::parseXML (pastaDados().getChildFile ("plugins.xml"))) lista.recreateFromXml (*x);
-        arquivo = pastaDados().getChildFile ("sessao.xml"); if (auto x = J::parseXML (arqAjustes())) { nucleos = x->getIntAttribute ("nucleos", -1); pastaGrav = x->getStringAttribute ("gravacoes"); gravPA = x->getBoolAttribute ("gravarPA", true); for (auto& s : J::StringArray::fromTokens (x->getStringAttribute ("semGravar"), false)) semGravar.insert (s.getIntValue()); }
+        arquivo = pastaDados().getChildFile ("sessao.xml"); if (auto x = J::parseXML (arqAjustes())) { nucleos = x->getIntAttribute ("nucleos", -1); pastaGrav = x->getStringAttribute ("gravacoes"); gravPA = x->getBoolAttribute ("gravarPA", true); verEsp = x->getBoolAttribute ("verEsp", true); espPlug = x->getBoolAttribute ("espPlug"); for (auto& s : J::StringArray::fromTokens (x->getStringAttribute ("semGravar"), false)) semGravar.insert (s.getIntValue()); }
         if (auto x = J::parseXML (arquivo)) if (! x->hasAttribute ("cru")) { arquivo.moveFileTo (antiga()); }      // sessao com os nomes de exemplo das primeiras versoes
         consoleNovo();
     }
-    ~Mesa() override { stopTimer(); placa.removeChangeListener (this); placa.removeAudioCallback (this); placa.closeAudioDevice(); equipe.parar(); }
+    Lado lado; FaixaPtr faixaLado = std::make_shared<Faixa>(); AnalisePA analise; std::array<Espectro, 8> esp; bool verEsp = true, espPlug = false;      // esp: antes e depois de cada lupa
+    ~Mesa() override { stopTimer(); placa.removeChangeListener (this); placa.removeAudioCallback (this); placa.closeAudioDevice(); equipe.parar(); motor.aLado = nullptr; lado.parar(); }
     Equipe equipe { motor }; int nucleos = -1;                       // -1 = automatico; senao, quantos ajudantes
     static J::File arqAjustes() { return pastaDados().getChildFile ("ajustes.xml"); }
     int ajudantes() const { return nucleos < 0 ? Equipe::automatico() : nucleos; }
@@ -248,7 +251,7 @@ public:
         if (gravador.gravando() && gravador.encheu()) { pararGravacao(); msgGrav = J::String::fromUTF8 ("Parei a gravação: o disco está quase cheio. O que foi gravado está salvo."); }
         if (! gravador.gravando() && retomar && certa && placa.getCurrentAudioDevice()) { retomar = false; auto l = J::StringArray::fromLines (arqGravando().loadFileAsString()); if (l[0].isEmpty()) return; const auto e = gravar (l[1] != "0", J::File (l[0])); msgGrav = e.isEmpty() ? J::String::fromUTF8 ("A gravação continuou sozinha, numa pasta nova: ") + gravador.pastaAtual().getFileName() : J::String::fromUTF8 ("A gravação não pôde continuar: ") + e; }
     }
-    void guardarAjustes() { J::XmlElement x ("AJUSTES"); x.setAttribute ("nucleos", nucleos); if (pastaGrav.isNotEmpty()) x.setAttribute ("gravacoes", pastaGrav); if (! gravPA) x.setAttribute ("gravarPA", 0); J::StringArray s; for (int i : semGravar) s.add (J::String (i)); if (s.size()) x.setAttribute ("semGravar", s.joinIntoString (" ")); gravarSeguro (x, arqAjustes()); }
+    void guardarAjustes() { J::XmlElement x ("AJUSTES"); x.setAttribute ("nucleos", nucleos); if (pastaGrav.isNotEmpty()) x.setAttribute ("gravacoes", pastaGrav); if (! gravPA) x.setAttribute ("gravarPA", 0); if (! verEsp) x.setAttribute ("verEsp", 0); if (espPlug) x.setAttribute ("espPlug", 1); J::StringArray s; for (int i : semGravar) s.add (J::String (i)); if (s.size()) x.setAttribute ("semGravar", s.joinIntoString (" ")); gravarSeguro (x, arqAjustes()); }
     void porNucleos (int n) { nucleos = n; guardarAjustes(); auto* d = placa.getCurrentAudioDevice(); if (d) equipe.comecar (ajudantes(), d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(), d->getWorkgroup()); }
 
     static J::File antiga() { return pastaDados().getChildFile ("sessao-de-exemplo.mesapa"); }
@@ -263,6 +266,8 @@ public:
     bool placaCerta() const { return certa; }
     // Ha som passando agora? Nao basta a placa estar aberta: ela tem de estar chamando a mesa. A tela atualiza 30 vezes por segundo.
     bool temSom = false, testando = false; unsigned blocoVisto = 0; J::uint32 tBloco = 0;
+    void lupa (int k, int faixa, int onde) { auto& z = motor.lupas[(size_t) k]; if (z.id == faixa && z.onde == onde) return; z.id = faixa; z.onde = onde; esp[(size_t) k * 2].limpar(); esp[(size_t) k * 2 + 1].limpar(); }
+    void passoLupa (int k, float dt) { esp[(size_t) k * 2].passo (motor.lupas[(size_t) k].antes, motor.taxa(), dt); esp[(size_t) k * 2 + 1].passo (motor.lupas[(size_t) k].depois, motor.taxa(), dt); }
     void verSom() { const auto t = J::Time::getMillisecondCounter(); const unsigned b = guarda::blocos->load(); if (b != blocoVisto) { blocoVisto = b; tBloco = t; } temSom = ! testando && certa && placa.getCurrentAudioDevice() && tBloco && t - tBloco < 1500; }
 
     // -------- plugins --------
@@ -281,17 +286,30 @@ public:
         sujo = true; return i;
     }
 
+    // -------- saida a parte: um plugin que so escuta o P.A. (ListenTo e parecidos) --------
+    bool porLado (const J::PluginDescription& d, const J::MemoryBlock* estado, int uid, J::String& erro)
+    {
+        faixaLado->id = Lado::faixa; faixaLado->inserts.clear(); uidAbrindo = uid; dobroAbrindo = false; auto n = inserir (*faixaLado, d, estado, erro); uidAbrindo = 0; faixaLado->inserts.clear(); motor.publicar(); if (! n) return false; if (uid > 0) n->uid = uid;
+        if (! lado.por (n)) { erro = J::String::fromUTF8 ("o plugin que está lá travou; reabra o programa"); return false; } sujo = true; return true;
+    }
+    bool tirarLado() { const bool ok = ! lado.i || lado.por (nullptr); if (ok) sujo = true; return ok; }
+    void lerLado (const J::XmlElement& x)                // sessao aberta ou desfazer: reaproveita se for o mesmo
+    {
+        auto* e = x.getChildByName ("LADO"); if (! e) { tirarLado(); return; } lado.posFader = e->getBoolAttribute ("pos"); J::PluginDescription d; if (auto* c = e->getFirstChildElement()) d.loadFromXml (*c); const int uid = e->getIntAttribute ("uid"); const auto b6 = e->getStringAttribute ("estado"); J::MemoryBlock mb; mb.fromBase64Encoding (b6); uidTopo = std::max (uidTopo, uid);
+        if (lado.i && lado.i->uid == uid && plug (lado.i)->desc.createIdentifierString() == d.createIdentifierString()) { if (b6 != plug (lado.i)->texto()) plug (lado.i)->porEstado (mb); } else { J::String er; if (! porLado (d, &mb, uid, er)) return; plug (lado.i)->por64 (b6); } lado.i->ativo = e->getBoolAttribute ("ativo", true);
+    }
+
     // -------- voltar de uma queda: primeiro o som, depois os plugins, um por um --------
     struct Pendente { int faixa, uid; }; std::vector<Pendente> pend; int pendTotal = 0; bool aosPoucos = false, dobroAbrindo = false; std::set<J::String> modulosFora; J::StringArray naoVoltou;
     void prepararVolta()                               // chamar com a sessao aberta e a placa ainda fechada
     {
-        aosPoucos = false; pendTotal = (int) pend.size(); if (pend.empty()) return; std::stable_sort (pend.begin(), pend.end(), [this] (auto& a, auto& b) { return (a.faixa == motor.master->id) > (b.faixa == motor.master->id); });      // o P.A. primeiro
+        aosPoucos = false; pendTotal = (int) pend.size(); if (pend.empty()) return; std::stable_sort (pend.begin(), pend.end(), [this] (auto& a, auto& b) { auto o = [this] (int f) { return f == motor.master->id ? 0 : f == Lado::faixa ? 2 : 1; }; return o (a.faixa) < o (b.faixa); });      // o P.A. primeiro
         motor.teto = .5f; for (auto& f : motor.faixas) if (f->tipo == Tipo::fx) f->aguarda = esperando (f->id);
     }
     bool esperando (int faixa) const { return std::any_of (pend.begin(), pend.end(), [faixa] (auto& p) { return p.faixa == faixa; }); }
     bool abrirMais()                                   // um plugin por vez, com o som passando. Falso = acabou
     {
-        if (pend.empty()) return false; const auto a = pend.front(); pend.erase (pend.begin()); auto f = motor.achar (a.faixa);
+        if (pend.empty()) return false; const auto a = pend.front(); pend.erase (pend.begin()); if (a.faixa == Lado::faixa) { if (lado.i && lado.i->uid == a.uid && ! plug (lado.i)->inst) { const auto est = plug (lado.i)->estado; const auto b6 = plug (lado.i)->texto(); const bool at = lado.i->ativo; J::String er; if (porLado (plug (lado.i)->desc, &est, a.uid, er)) { plug (lado.i)->por64 (b6); lado.i->ativo = at; } if (! plug (lado.i)->inst) naoVoltou.add (nomeDoPlugin (a.uid)); } } auto f = motor.achar (a.faixa);
         if (f) if (auto at = std::find_if (f->inserts.begin(), f->inserts.end(), [&] (auto& i) { return i->uid == a.uid; }); at != f->inserts.end() && ! plug (*at)->inst)
         {
             const auto pos = at - f->inserts.begin(); auto i = *at; const auto est = plug (i)->estado; J::String erro; motor.segurar (true); uidAbrindo = a.uid; dobroAbrindo = plug (i)->querDobro; auto n = inserir (*f, plug (i)->desc, &est, erro); uidAbrindo = 0; dobroAbrindo = false; f->inserts.pop_back();
@@ -315,7 +333,7 @@ public:
     // Tudo cru: sem nome, sem cor, sem entrada, canais com o fader fechado.
     void consoleNovo()
     {
-        motor.segurar (true); motor.limpar(); cores.clear(); autotrim = {}; paginas.clear(); pagina = 0; atalhos = {}; esperas.clear(); paraLer.clear(); tomNaoFoi.clear(); cenas.clear(); cenaAtual = -1; antesDaCena.reset(); for (auto& f : { motor.master }) f->safe = false; for (auto& d : motor.dca) d->safe = false; for (auto& d : motor.dca) { d->nome.clear(); d->oculta = false; } motor.master->nome.clear(); soloPA = false; hist.clear(); refaz.clear(); fotoAtual.reset(); motor.master->limLig = true; motor.master->limDb = -1.f; motor.master->mono = false; motor.master->alinhar = false;
+        tirarLado(); motor.segurar (true); motor.limpar(); cores.clear(); autotrim = {}; paginas.clear(); pagina = 0; atalhos = {}; esperas.clear(); paraLer.clear(); tomNaoFoi.clear(); cenas.clear(); cenaAtual = -1; antesDaCena.reset(); for (auto& f : { motor.master }) f->safe = false; for (auto& d : motor.dca) d->safe = false; for (auto& d : motor.dca) { d->nome.clear(); d->oculta = false; } motor.master->nome.clear(); soloPA = false; hist.clear(); refaz.clear(); fotoAtual.reset(); motor.master->limLig = true; motor.master->limDb = -1.f; motor.master->mono = false; motor.master->alinhar = false;
         paginas = { { "Show", {} } }; for (auto& d : motor.dca) paginas[0].ids.push_back (d->id);
         for (int i = 1; i <= 64; ++i) motor.adicionar (Tipo::canal, {}, i)->fader = 0.f;
         for (int i = 1; i <= 16; ++i) motor.adicionar (Tipo::bus, {}, 100 + i);
@@ -415,6 +433,66 @@ public:
     int desfazerLimpeza()                                // devolve a faixa que voltou, ou -1
     {
         if (! faixaLimpa) return -1; auto e = std::move (faixaLimpa); auto f = motor.achar (e->getIntAttribute ("id")); if (! f || f->oculta) return -1; J::StringArray falta; int topo = 0; motor.segurar (true); f->inserts.clear(); f->envios.clear(); porFaixa (*e, *f, falta, topo); porRotas (*e); uidTopo = std::max (uidTopo, topo); motor.segurar (false); sujo = true; return f->id;
+    }
+
+    // -------- canal pronto: o rack inteiro e o ajuste do canal, para usar em qualquer canal ou sessao --------
+    static J::File pastaProntos() { return pastaDados().getChildFile ("canais-prontos"); } static J::File arqPronto (const J::String& n) { return pastaProntos().getChildFile (J::File::createLegalFileName (n).trim() + ".canal"); }
+    J::StringArray prontos; void lerProntos() { prontos.clear(); for (auto& f : pastaProntos().findChildFiles (J::File::findFiles, false, "*.canal")) prontos.add (f.getFileNameWithoutExtension()); prontos.sortNatural(); }
+    std::unique_ptr<J::XmlElement> xmlDaFaixa (const Faixa& f) { for (auto& i : f.inserts) plug (i)->lerEstado(); auto x = paraXml(); for (auto* e : x->getChildWithTagNameIterator ("FAIXA")) if (e->getIntAttribute ("id") == f.id) return std::make_unique<J::XmlElement> (*e); return {}; }
+    bool salvarPronto (const Faixa& f, const J::String& nome)      // entrada, saida, volume, mute, mandadas e DCA sao do lugar, nao do canal: ficam de fora
+    {
+        auto e = xmlDaFaixa (f); const auto arq = arqPronto (nome); if (! e || f.tipo == Tipo::dca || arq.getFileNameWithoutExtension().isEmpty()) return false; e->setTagName ("CANALPRONTO"); e->setAttribute ("versao", 1); for (auto* k : { "id", "tipo", "saida", "fis", "dcas", "oculta", "safe", "fader", "mudo", "eL", "eR", "atraso", "alinhar", "lim", "limDb" }) e->removeAttribute (k); e->deleteAllChildElementsWithTagName ("ENVIO");
+        for (auto* p : e->getChildWithTagNameIterator ("INSERT")) { if (const int c = p->getIntAttribute ("chave", -1); c >= 0) if (auto q = motor.achar (c)) p->setAttribute ("chaveDe", J::String::fromUTF8 (rotulo (*q).c_str())); for (auto* k : { "uid", "chave", "elo" }) p->removeAttribute (k); }
+        pastaProntos().createDirectory(); const bool ok = gravarSeguro (*e, arq); lerProntos(); return ok;
+    }
+    struct Aplicado { bool ok = false; J::StringArray falta, chaves; };      // chaves: plugins que tinham side chain
+    Aplicado porPronto (int id, const J::String& nome)
+    {
+        Aplicado r; auto f = motor.achar (id); auto x = J::parseXML (arqPronto (nome)); if (! f || f->oculta || f->tipo == Tipo::dca || ! x || ! x->hasTagName ("CANALPRONTO") || x->getIntAttribute ("versao") != 1) return r; guardarFaixa (*f); if (! faixaLimpa) return r; J::XmlElement e (*faixaLimpa); const auto antes = e.getStringAttribute ("nome");
+        e.deleteAllChildElementsWithTagName ("INSERT"); e.deleteAllChildElementsWithTagName ("BASICO"); e.removeAttribute ("mono"); for (int k = 0; k < x->getNumAttributes(); ++k) if (x->getAttributeName (k) != "versao") e.setAttribute (x->getAttributeName (k), x->getAttributeValue (k)); if (antes.isNotEmpty()) e.setAttribute ("nome", antes);
+        int n = 0; for (auto* c : x->getChildIterator()) { if (c->hasTagName ("INSERT")) { if (++n > 8) continue; if (c->hasAttribute ("chaveDe")) if (auto* d = c->getFirstChildElement()) r.chaves.add (d->getStringAttribute ("name") + " (" + c->getStringAttribute ("chaveDe") + ")"); } e.addChildElement (new J::XmlElement (*c)); }
+        int topo = 0; const bool safe = f->safe; motor.segurar (true); f->inserts.clear(); f->envios.clear(); porFaixa (e, *f, r.falta, topo); f->safe = safe; porRotas (e); autotrim.med.erase (id); motor.segurar (false); sujo = true; r.ok = true; return r;
+    }
+    bool apagarPronto (const J::String& n) { const bool ok = arqPronto (n).moveToTrash(); lerProntos(); return ok; }
+
+    // -------- conferencia antes do culto --------
+    enum Nota { erro, olhar, info, certo }; struct Ponto { Nota n; J::String t, d; int id = -1; };
+    std::map<int, float> confPico; J::uint32 confDe = 0, confAte = 0; float cpuPicoConf = 0;       // so mede enquanto alguem olha
+    void conferindo (bool recomecar = false) { const auto t = J::Time::getMillisecondCounter(); if (recomecar || ! confAte || t > confAte) { confPico.clear(); confDe = t; cpuPicoConf = 0; } confAte = t + 8000; }
+    void passoConf() { if (! confAte || J::Time::getMillisecondCounter() > confAte) return; for (auto& f : motor.faixas) if (f->tipo == Tipo::canal) { auto& p = confPico[f->id]; p = std::max ({ p, f->vis[0], f->vis[1] }); } if (J::Time::getMillisecondCounter() - confDe > 1500) cpuPicoConf = std::max (cpuPicoConf, (float) placa.getCpuUsage()); }
+    std::vector<Ponto> conferir()
+    {
+        std::vector<Ponto> v; auto U = [] (const char* s) { return J::String::fromUTF8 (s); }; auto nome = [&] (const Faixa& f) { return U (rotulo (f).c_str()); }; auto lista = [] (const J::StringArray& a) { J::StringArray b (a); const int n = b.size(); if (n > 10) { b.removeRange (10, n); b.add ("mais " + J::String (n - 10)); } return b.joinIntoString (", "); }; auto diz = [&] (Nota n, const J::String& t, const J::String& d = {}, int id = -1) { v.push_back ({ n, t, d, id }); };
+        const auto fechado = [] (const Faixa& f) { return f.fader < .001f; }; auto* d = placa.getCurrentAudioDevice(); const int ne = d ? d->getInputChannelNames().size() : 0, ns = d ? d->getOutputChannelNames().size() : 0;
+        // placa
+        if (! d) diz (erro, U ("Nenhuma placa de som"), U ("Ajustes > Placa de som.")); else if (! certa) diz (erro, U ("A placa não é a de sempre: ") + d->getName(), U ("O som está cortado por segurança. Confira o cabo ou o Dante, ou escolha a placa em Ajustes.")); else if (testando) diz (erro, U ("O teste da sessão está rodando"), U ("O P.A. está mudo até ele acabar.")); else if (! temSom) diz (erro, U ("A placa parou de responder: ") + d->getName(), U ("O som não está passando. Confira o cabo ou o Dante."));
+        else { const int b = d->getCurrentBufferSizeSamples(); diz (certo, "Placa: " + d->getName(), J::String (d->getCurrentSampleRate() / 1000, 1) + " kHz, buffer " + J::String (b) + U (". Latência total ") + J::String (latenciaMs(), 1) + " ms."); }
+        // saida
+        { auto& f = *motor.master; const int s = f.saidaFis; if (f.mudo) diz (erro, U ("O MASTER está mutado"), {}, 0); if (fechado (f)) diz (erro, U ("O fader do MASTER está fechado"), {}, 0); if (s < 0) diz (erro, U ("O MASTER não sai por nenhuma saída da placa"), {}, 0); else if (d && s >= ns) diz (erro, U ("O MASTER sai pela saída ") + J::String (s + 1) + U (", que esta placa não tem"), U ("Ela tem ") + J::String (ns) + U (" saídas."), 0); if (! f.mudo && ! fechado (f) && s >= 0 && s < ns) diz (certo, "MASTER aberto", U ("Saída ") + J::String (s + 1) + "/" + J::String (s + 2) + ", fader em " + J::String (20 * std::log10 (std::max (1e-6f, f.fader.load())), 1) + " dB."); if (! f.limLig) diz (olhar, U ("O limiter final está desligado"), U ("Ele protege o P.A. de um pico."), 0); }
+        if (gravador.tocando()) diz (erro, U ("Uma gravação está tocando"), U ("Os microfones estão fora da mesa. Aperte PLAY para parar."));
+        { J::StringArray s; int id = -1; for (auto& f : todas()) if (f->solo && ! f->oculta) { s.add (nome (*f)); if (id < 0) id = f->id; } if (s.size()) diz (soloPA && motor.foneFis < 0 ? erro : olhar, "Solo ligado: " + lista (s), motor.foneFis < 0 ? U ("O P.A. pode estar tocando só isso.") : J::String(), id); }
+        // entradas
+        std::set<int> uso; J::StringArray semSom, estoura, naoTem, dupla, mut; int id1 = -1, id2 = -1, id3 = -1, id4 = -1, com = 0, ligados = 0; std::map<int, FaixaPtr> dono; const bool jaDeu = J::Time::getMillisecondCounter() - confDe > 3000;
+        for (auto& f : motor.faixas) if (f->tipo == Tipo::canal && ! f->oculta && f->entradaL >= 0)
+        {
+            const int a = f->entradaL, b = f->entradaR; if (d && std::max (a, b) >= ne) { naoTem.add (nome (*f) + " (" + J::String (std::max (a, b) + 1) + ")"); if (id1 < 0) id1 = f->id; continue; } for (int e : { a, b }) if (e >= 0) { if (auto q = dono.find (e); q != dono.end() && q->second != f) { dupla.addIfNotAlreadyThere (nome (*q->second) + " e " + nome (*f) + " (" + J::String (e + 1) + ")"); if (id4 < 0) id4 = f->id; } dono[e] = f; }
+            if (f->mudo) mut.add (nome (*f)); ++ligados; const auto p = confPico.count (f->id) ? confPico[f->id] : 0.f; if (p >= .004f) ++com; else { semSom.add (nome (*f)); if (id2 < 0) id2 = f->id; } if (p > .97f) { estoura.add (nome (*f)); if (id3 < 0) id3 = f->id; }
+        }
+        if (naoTem.size()) diz (erro, U ("Entrada que esta placa não tem: ") + lista (naoTem), U ("Ela tem ") + J::String (ne) + U (" entradas. Esses canais ficam mudos."), id1); if (estoura.size()) diz (erro, U ("Estourando na entrada: ") + lista (estoura), U ("Baixe o ganho na mesa. O trim daqui não resolve."), id3); if (dupla.size()) diz (olhar, "Dois canais na mesma entrada: " + lista (dupla), {}, id4);
+        if (! ligados && naoTem.isEmpty()) diz (erro, U ("Nenhum canal tem entrada"), U ("Escolha as entradas na página Rotas.")); else if (ligados && d) { if (semSom.size()) diz (olhar, "Ainda sem som: " + lista (semSom), J::String (com) + " de " + J::String (ligados) + (jaDeu ? U (" canais já deram som. Toque ou fale em cada um: ele sai desta lista na hora.") : J::String (" canais. Ouvindo...")), id2); else diz (certo, U ("Todos os canais com entrada deram som"), J::String (ligados) + (ligados == 1 ? " canal." : " canais.")); }
+        // caminho
+        { J::StringArray s, z; int a = -1, b = -1; std::set<int> usa; for (auto& f : motor.faixas) if (f->tipo == Tipo::canal && f->entradaL >= 0) for (int k = f->saida, n = 0; k > 0 && n < 20 && usa.insert (k).second; ++n) { auto q = motor.achar (k); if (! q) break; k = q->saida; } for (int k : usa) if (auto q = motor.achar (k)) { if (q->mudo) { s.add (nome (*q)); if (a < 0) a = k; } else if (fechado (*q)) { z.add (nome (*q)); if (b < 0) b = k; } }
+          for (auto& q : motor.dca) if (! q->oculta) { bool tem = false; for (auto& f : motor.faixas) tem |= (f->dcas >> (q->id - 401) & 1u) != 0; if (tem && q->mudo) { s.add ("DCA " + nome (*q)); if (a < 0) a = q->id; } else if (tem && fechado (*q)) { z.add ("DCA " + nome (*q)); if (b < 0) b = q->id; } }
+          if (s.size()) diz (olhar, "Mutado no caminho do P.A.: " + lista (s), {}, a); if (z.size()) diz (olhar, "Fader fechado no caminho do P.A.: " + lista (z), {}, b); if (s.isEmpty() && z.isEmpty()) diz (certo, "Grupos e DCAs abertos"); if (mut.size()) diz (info, "Canais mutados: " + lista (mut), U ("Só para lembrar.")); }
+        // plugins
+        { J::StringArray f1, f2; int a = -1, b = -1, n = 0; for (auto& f : todas()) for (auto& i : f->inserts) { ++n; if (! plug (i)->inst) { f1.add (plug (i)->desc.name + " em " + nome (*f)); if (a < 0) a = f->id; } else if (i->falhou) { f2.add (plug (i)->desc.name + " em " + nome (*f)); if (b < 0) b = f->id; } }
+          if (pend.size()) diz (olhar, "Abrindo os plugins: faltam " + J::String ((int) pend.size())); else if (f1.size()) diz (erro, U ("Plugin que não abriu: ") + lista (f1), modoSeguro ? U ("O programa abriu em modo seguro, sem plugins. Feche e abra de novo.") : U ("O som passa sem ele."), a); if (f2.size()) diz (erro, "Plugin isolado por defeito: " + lista (f2), U ("Clique na luz dele para religar."), b); if (n && f1.isEmpty() && f2.isEmpty() && pend.empty()) diz (certo, "Plugins abertos", J::String (n) + (n == 1 ? " plugin." : " plugins.")); }
+        // folga
+        if (d && temSom) { const int c = J::roundToInt (cpuPicoConf * 100), fa = falhasNoMinuto(); if (c >= 85) diz (erro, "Processador no limite: " + J::String (c) + "%", U ("Aumente o buffer ou deixe plugins inativos.")); else if (c >= 65) diz (olhar, "Processador alto: " + J::String (c) + "%", U ("Com a banda toda tocando pode passar do ponto.")); else diz (certo, "Processador com folga: " + J::String (c) + "%"); if (fa > 0) diz (olhar, J::String (fa) + (fa == 1 ? " falha" : " falhas") + U (" de áudio no último minuto"), U ("Clique em FALHAS, no alto, para ver a causa.")); }
+        // disco e energia
+        { int n = 0; for (auto& f : motor.faixas) if (f->tipo == Tipo::canal && f->entradaL >= 0 && ! semGravar.count (f->id)) ++n; n += gravPA ? 2 : 0; if (n && ! gravador.gravando()) { const double h = gravador.cabe (ondeGravar(), n) / 3600; diz (h < 3 ? olhar : certo, h < .1 ? U ("Sem espaço para gravar") : U ("Espaço para gravar: ") + (h < 1 ? J::String ((int) (h * 60)) + " min" : J::String ((int) h) + " h"), ondeGravar().getFullPathName()); } else if (gravador.gravando()) diz (certo, "Gravando"); }
+        if (naoGravou) diz (erro, U ("A sessão não está sendo salva"), U ("O disco recusou o arquivo. Confira o espaço livre.")); if (! naTomada()) diz (olhar, U ("O Mac está na bateria"), U ("Ligue o carregador: na bateria ele fica mais lento."));
+        std::stable_sort (v.begin(), v.end(), [] (auto& a, auto& b) { return a.n < b.n; }); return v;
     }
 
     // -------- cenas --------
@@ -550,6 +628,7 @@ public:
             }
         }
         for (int k = 0; k < 16; ++k) { auto& a = atalhos[(size_t) k]; if (a.tipo == Atalho::nada && ! a.tecla.vale() && a.nome.isEmpty()) continue; auto* e = x->createNewChildElement ("ATALHO"); e->setAttribute ("n", k); e->setAttribute ("nome", a.nome); if (a.temCor) e->setAttribute ("cor", a.cor.toString()); e->setAttribute ("tipo", a.tipo); e->setAttribute ("valor", a.valor); J::StringArray s; for (int i : a.alvos) s.add (J::String (i)); e->setAttribute ("alvos", s.joinIntoString (" ")); if (a.tipo == Atalho::tom && a.valor == 100) { e->setAttribute ("raiz", a.raiz); e->setAttribute ("esc", a.esc); e->setAttribute ("dono", a.dono); e->setAttribute ("txt", a.txt); } e->setAttribute ("cod", a.tecla.cod); e->setAttribute ("mods", a.tecla.mods); e->setAttribute ("tecla", a.tecla.nome); }
+        if (lado.i) { auto* e = x->createNewChildElement ("LADO"); e->setAttribute ("uid", lado.i->uid.load()); e->setAttribute ("pos", lado.posFader.load()); e->setAttribute ("ativo", lado.i->ativo); e->setAttribute ("estado", plug (lado.i)->texto()); e->addChildElement (plug (lado.i)->desc.createXml().release()); }
         if (comCenas) porCenas (*x); midi.guardar (*x);
         for (int p = 0; p < 8; ++p) { auto* e = x->createNewChildElement ("FIXA"); J::StringArray s; for (int i : fixas[(size_t) p]) s.add (J::String (i)); e->setAttribute ("n", p); e->setAttribute ("ids", s.joinIntoString (" ")); }
         for (auto& pg : paginas) { auto* e = x->createNewChildElement ("PAGINA"); e->setAttribute ("nome", pg.nome); J::StringArray s; for (int i : pg.ids) s.add (J::String (i)); e->setAttribute ("ids", s.joinIntoString (" ")); }
@@ -633,6 +712,7 @@ public:
     }
     void porResto (const J::XmlElement& xr)                 // tempo, atalhos, paginas e ordem
     {
+        lerLado (xr);
         auto* x = &xr; atalhos = {}; soloPA = x->getBoolAttribute ("noPA"); midi.ler (*x); relogio.bpm = x->getDoubleAttribute ("bpm", 120); motor.foneFis = x->getIntAttribute ("fone", -1); cenaComPlugins = x->getBoolAttribute ("cenaPlugins", true);
         for (auto* e : x->getChildWithTagNameIterator ("ATALHO")) { const int k = e->getIntAttribute ("n", -1); if (k < 0 || k > 15) continue; auto& a = atalhos[(size_t) k]; a.nome = e->getStringAttribute ("nome"); a.temCor = e->hasAttribute ("cor"); if (a.temCor) a.cor = J::Colour::fromString (e->getStringAttribute ("cor")); a.tipo = e->getIntAttribute ("tipo"); a.valor = e->getIntAttribute ("valor"); a.raiz = (float) e->getDoubleAttribute ("raiz"); a.esc = (float) e->getDoubleAttribute ("esc"); a.dono = e->getStringAttribute ("dono"); a.txt = e->getStringAttribute ("txt"); for (auto& s : J::StringArray::fromTokens (e->getStringAttribute ("alvos"), false)) a.alvos.push_back (s.getIntValue()); a.tecla = { e->getIntAttribute ("cod", -1), e->getIntAttribute ("mods"), e->getStringAttribute ("tecla") }; }
         cenaAtual = x->getIntAttribute ("cena", -1); if (cenaAtual >= (int) cenas.size()) cenaAtual = -1;
@@ -651,9 +731,9 @@ public:
             if (f->tipo != Tipo::canal) continue;
             autotrim.anotar (*f, f->bruto.pegar()); const float e = std::max (f->vis[0], f->vis[1]); if (e >= f->seg || t - f->tSeg > 8000) { f->seg = e; f->tSeg = t; }
         }
-        auto& f = *motor.master; for (int i = 0; i < 2; ++i) { f.vis[i] = f.entrada[i].pegar(); f.vis[2 + i] = f.saidaM[i].pegar(); }
+        auto& f = *motor.master; for (int i = 0; i < 2; ++i) { f.vis[i] = f.entrada[i].pegar(); f.vis[2 + i] = f.saidaM[i].pegar(); } passoConf();
     }
-    template <class F> void paraTodos (F fn) { for (auto& f : motor.faixas) for (auto& i : f->inserts) fn (i); for (auto& i : motor.master->inserts) fn (i); }
+    template <class F> void paraTodos (F fn) { for (auto& f : motor.faixas) for (auto& i : f->inserts) fn (i); for (auto& i : motor.master->inserts) fn (i); if (lado.i) fn (lado.i); }
 
     double latenciaMs() const
     {
@@ -677,7 +757,7 @@ public:
         k = 0; auto b = d->getActiveOutputChannels(); for (int c = 0; c <= b.getHighestBit() && k < 256; ++c) if (b[c]) mapaS[(size_t) k++] = c; nS = k;
         if (ajustandoPlaca && (desejada.isEmpty() || temPlaca (desejada))) desejada = d->getName();      // a placa escolhida sumiu com a janela aberta: nao aceita a troca automatica
         certa = desejada.isNotEmpty() && d->getName().contains (desejada);
-        relogio.taxa = d->getCurrentSampleRate(); motor.preparar (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples()); tAntes = 0; { const bool gr = gravador.gravando(), to = gravador.tocando(); if (to) gravPos = gravador.posicao(); gravador.taxa (d->getCurrentSampleRate()); if (gr && ! gravador.gravando()) { retomar = true; msgGrav = J::String::fromUTF8 ("A placa de som mudou no meio da gravação. O que foi gravado está salvo, e a gravação continua sozinha quando a placa voltar."); } if (to && ! gravador.tocando()) msgGrav = J::String::fromUTF8 ("A placa de som mudou e parei de tocar a gravação."); } equipe.comecar (ajudantes(), d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(), d->getWorkgroup());
+        lado.preparar (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples()); relogio.taxa = d->getCurrentSampleRate(); motor.preparar (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples()); tAntes = 0; { const bool gr = gravador.gravando(), to = gravador.tocando(); if (to) gravPos = gravador.posicao(); gravador.taxa (d->getCurrentSampleRate()); if (gr && ! gravador.gravando()) { retomar = true; msgGrav = J::String::fromUTF8 ("A placa de som mudou no meio da gravação. O que foi gravado está salvo, e a gravação continua sozinha quando a placa voltar."); } if (to && ! gravador.tocando()) msgGrav = J::String::fromUTF8 ("A placa de som mudou e parei de tocar a gravação."); } equipe.comecar (ajudantes(), d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(), d->getWorkgroup());
     }
     bool temPlaca (const J::String& n) { for (auto* t : placa.getAvailableDeviceTypes()) if (t->getDeviceNames (false).contains (n)) return true; return false; }
     void audioDeviceStopped() override {}
@@ -700,7 +780,7 @@ public:
     // -------- diario de falhas: quem pesou, quando e em que situacao --------
     std::map<int, int> culpados; J::StringArray diario; J::String acao; J::uint32 tAcao = 0; int gravadas = 0;
     void fez (const J::String& s) { acao = s; tAcao = J::Time::getMillisecondCounter(); }      // ultima coisa que o tecnico fez, para achar a causa
-    J::String nomeDoPlugin (int uid) { J::String r; for (auto& f : todas()) for (auto& i : f->inserts) if (i->uid == uid) r = plug (i)->desc.name + " em " + J::String::fromUTF8 (rotulo (*f).c_str()); return r.isEmpty() ? J::String ("plugin que saiu da mesa") : r; }
+    J::String nomeDoPlugin (int uid) { J::String r; for (auto& f : todas()) for (auto& i : f->inserts) if (i->uid == uid) r = plug (i)->desc.name + " em " + J::String::fromUTF8 (rotulo (*f).c_str()); if (r.isEmpty() && lado.i && lado.i->uid == uid) r = plug (lado.i)->desc.name + J::String::fromUTF8 (" na saída à parte"); return r.isEmpty() ? J::String ("plugin que saiu da mesa") : r; }
     void lerOcorrencias()
     {
         const auto e = filaOc.read (filaOc.getNumReady()); std::map<J::String, int> v; float pior = 0; auto um = [&] (const Ocorrencia& o) { pior = std::max (pior, o.carga); J::String s; if (o.sistema) s = J::String::fromUTF8 ("o Mac atrasou a chamada da placa"); else if (o.uid) { ++culpados[o.uid]; s = J::String::fromUTF8 ("mais pesado: ") + nomeDoPlugin (o.uid); } else s = "sem plugin envolvido"; ++v[s]; };

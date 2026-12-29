@@ -8,6 +8,8 @@ inline J::String txtBasico (int i, float v)
 inline double basicoPara (int i, float v) { auto& x = Basico::info()[(size_t) i]; return x.log ? std::log (v / x.min) / std::log (x.max / x.min) : (v - x.min) / (x.max - x.min); }      // valor -> 0 a 1
 inline float basicoDe (int i, double p) { auto& x = Basico::info()[(size_t) i]; p = J::jlimit (0.0, 1.0, p); return x.log ? x.min * (float) std::pow (x.max / x.min, p) : x.min + (float) p * (x.max - x.min); }
 
+#include "PainelPA.h"
+
 struct PainelBasico : J::Component, J::Timer
 {
     struct Giro : J::Component
@@ -23,7 +25,7 @@ struct PainelBasico : J::Component, J::Timer
         void mouseUp (const J::MouseEvent& e) override { if (e.y > getHeight() - 18) { J::Component::SafePointer<Giro> t (this); pedirTexto (U (Basico::info()[(size_t) k].nome), J::String (pa.b().p[(size_t) k].load(), 1), [t] (J::String x) { double v; if (t && lerDb (x, v)) { t->pa.muda (t->k, (float) v); t->ler(); } }); } }
         void resized() override { s.setBounds (getLocalBounds().withTrimmedTop (15).withTrimmedBottom (16)); s.setColour (J::Slider::thumbColourId, pa.cor); }
     };
-    Mesa& m; FaixaPtr f; J::Colour cor; J::OwnedArray<Giro> gs; J::TextButton lig[4]; J::TextButton zera { "Zerar tudo" }; J::Rectangle<int> graf, caixa[4]; int pega = -1; float gg = 0, gc = 0;
+    Mesa& m; FaixaPtr f; J::Colour cor; J::OwnedArray<Giro> gs; J::TextButton lig[4]; J::TextButton zera { "Zerar tudo" }; J::Rectangle<int> graf, caixa[4]; int pega = -1; float gg = 0, gc = 0; J::TextButton bEsp { "Analisador" }, bCong { "Congelar" }, bPlug { "Com os plugins" }; J::uint32 tEsp = 0; bool cong = false;
     static constexpr int kLig[4] { Basico::hpf, Basico::eq, Basico::gate, Basico::comp };
     Basico& b() { return f->basico; }
     PainelBasico (Mesa& x, FaixaPtr y, J::Colour c) : m (x), f (std::move (y)), cor (c)
@@ -31,10 +33,14 @@ struct PainelBasico : J::Component, J::Timer
         for (int i = 0; i < Basico::total; ++i) if (i != Basico::hpf && i != Basico::gate && i != Basico::eq && i != Basico::comp) addAndMakeVisible (gs.add (new Giro (*this, i)));
         for (int i = 0; i < 4; ++i) { addAndMakeVisible (lig[i]); lig[i].setButtonText (U (Basico::info()[(size_t) kLig[i]].nome)); lig[i].setColour (J::TextButton::buttonOnColourId, J::Colour (0xff1f9d76)); lig[i].onClick = [this, i] { muda (kLig[i], b().ligado (kLig[i]) ? 0.f : 1.f); ler(); }; }
         addAndMakeVisible (zera); zera.onClick = [this] { b().zerar(); m.sujo = true; ler(); }; ler(); startTimerHz (20);
+        for (auto* z : { &bEsp, &bCong, &bPlug }) { addAndMakeVisible (z); z->setColour (J::TextButton::buttonOnColourId, corEsp.darker (.35f)); } bEsp.setTooltip (U ("Mostra as frequências do canal atrás da curva: cinza antes do equalizador, azul depois")); bPlug.setTooltip (U ("O azul passa a ser o som depois de todos os plugins do canal")); bCong.setTooltip (U ("Para o desenho para você olhar com calma. O som continua"));
+        bEsp.onClick = [this] { m.verEsp = ! m.verEsp; m.guardarAjustes(); botoes(); }; bPlug.onClick = [this] { m.espPlug = ! m.espPlug; m.guardarAjustes(); botoes(); }; bCong.onClick = [this] { cong = ! cong; botoes(); }; botoes();
     }
+    ~PainelBasico() override { if (m.motor.lupas[0].id == f->id) m.motor.lupas[0].id = -1; }
+    void botoes() { bEsp.setToggleState (m.verEsp, J::dontSendNotification); bPlug.setToggleState (m.espPlug, J::dontSendNotification); bCong.setToggleState (cong, J::dontSendNotification); bPlug.setEnabled (m.verEsp); bCong.setEnabled (m.verEsp); if (m.verEsp) m.lupa (0, f->id, m.espPlug); else m.motor.lupas[0].id = -1; repaint (graf); }
     void muda (int k, float v) { b().por (k, v); if (k >= Basico::f1 && k <= Basico::q4 && ! b().ligado (Basico::eq)) { b().por (Basico::eq, 1); ler(); } m.sujo = true; repaint (graf); }
     void ler() { for (auto* g : gs) g->ler(); for (int i = 0; i < 4; ++i) lig[i].setToggleState (b().ligado (kLig[i]), J::dontSendNotification); repaint(); }
-    J::String ant; void timerCallback() override { J::String s; for (auto& p : b().p) s << p.load() << ","; if (s != ant) { ant = s; ler(); } const float a = b().grGate, c = b().grComp; if (std::abs (a - gg) > .1f || std::abs (c - gc) > .1f) { gg = a; gc = c; repaint(); } }
+    J::String ant; void timerCallback() override { { const auto t = J::Time::getMillisecondCounter(); const float dt = (float) std::min (.25, (t - tEsp) / 1000.0); tEsp = t; if (m.verEsp && ! cong && isShowing()) { m.lupa (0, f->id, m.espPlug); m.passoLupa (0, dt); repaint (graf); } } J::String s; for (auto& p : b().p) s << p.load() << ","; if (s != ant) { ant = s; ler(); } const float a = b().grGate, c = b().grComp; if (std::abs (a - gg) > .1f || std::abs (c - gc) > .1f) { gg = a; gc = c; repaint(); } }
     Giro* giro (int k) { for (auto* g : gs) if (g->k == k) return g; return nullptr; }
     float xDe (double hz) const { return (float) graf.getX() + (float) (std::log (hz / 20) / std::log (1000.0)) * (float) graf.getWidth(); } float yDe (double db) const { return (float) graf.getCentreY() - (float) (db / 18) * (float) graf.getHeight() / 2; }
     double hzDe (float x) const { return 20 * std::pow (1000.0, J::jlimit (0.0, 1.0, (double) (x - (float) graf.getX()) / graf.getWidth())); } double dbDe (float y) const { return ((float) graf.getCentreY() - y) * 36 / (float) graf.getHeight(); }
@@ -48,6 +54,11 @@ struct PainelBasico : J::Component, J::Timer
         auto q = graf.toFloat(); g.setColour (Cor::escuro ? J::Colour (0xff080b0f) : Cor::cartao); g.fillRoundedRectangle (q, 5); g.setFont (J::FontOptions (10.f));
         for (double h : { 50., 100., 200., 500., 1000., 2000., 5000., 10000. }) { const float x = xDe (h); g.setColour (Cor::risco.withAlpha (.35f)); g.fillRect (x, q.getY(), 1.f, q.getHeight()); g.setColour (Cor::fraco); g.drawText (h >= 1000 ? J::String (J::roundToInt (h / 1000)) + "k" : J::String (J::roundToInt (h)), J::Rectangle<float> (x - 20, q.getBottom() - 14, 40, 12), J::Justification::centred); }
         for (int d : { -12, -6, 0, 6, 12 }) { g.setColour (Cor::risco.withAlpha (d ? .35f : .9f)); g.fillRect (q.getX(), yDe (d), q.getWidth(), 1.f); g.setColour (Cor::fraco); g.drawText ((d > 0 ? "+" : "") + J::String (d), J::Rectangle<float> (q.getX() + 4, yDe (d) - 13, 30, 12), J::Justification::centredLeft); }
+        if (m.verEsp)
+        {
+            J::Graphics::ScopedSaveState s (g); g.reduceClipRegion (graf); auto& a = m.esp[0]; auto& d = m.esp[1]; g.setColour (Cor::fraco.withAlpha (.22f)); g.fillPath (espLinha (a.db, q, true)); g.setGradientFill (J::ColourGradient::vertical (corEsp.withAlpha (.6f), q.getY(), corEsp.withAlpha (.12f), q.getBottom())); g.fillPath (espLinha (d.db, q, true)); g.setColour (corEsp.withAlpha (.9f)); g.strokePath (espLinha (d.db, q, false), J::PathStrokeType (1.2f)); g.setColour (Cor::texto.withAlpha (.25f)); g.strokePath (espLinha (d.pico, q, false), J::PathStrokeType (1.f));
+            if (d.mfHz > 0) { const float x = xDe (d.mfHz); g.setColour (Cor::verm); g.fillRect (x - .5f, q.getY(), 1.5f, q.getHeight()); auto z = J::Rectangle<float> (x + 5, q.getY() + 5, 158, 20); if (z.getRight() > q.getRight()) z.setX (x - 163); g.fillRoundedRectangle (z, 4); g.setColour (J::Colours::white); g.setFont (J::FontOptions (12.5f, J::Font::bold)); g.drawText ("Microfonia?  " + txtHz (d.mfHz), z, J::Justification::centred); }
+        }
         std::array<Basico::Filtro, 4> e; Basico::Filtro h1, h2; float v[Basico::total]; for (size_t i = 0; i < Basico::total; ++i) v[i] = b().p[i]; const double sr = 96000; Basico::montar (e, v, sr); h1.corte (v[Basico::hpfF], .5412, sr); h2.corte (v[Basico::hpfF], 1.3066, sr); const bool le = b().ligado (Basico::eq), lh = b().ligado (Basico::hpf);
         J::Path p; bool ini = true; for (float x = q.getX(); x <= q.getRight(); x += 2) { const double hz = hzDe (x); double s = 0; if (le) for (auto& z : e) s += z.resposta (hz, sr); if (lh) s += h1.resposta (hz, sr) + h2.resposta (hz, sr); const float y = J::jlimit (q.getY() + 1, q.getBottom() - 1, yDe (s)); if (ini) p.startNewSubPath (x, y); else p.lineTo (x, y); ini = false; }
         const auto cc = Cor::escuro ? cor.brighter (.5f) : cor; g.setColour (cc.withAlpha (le || lh ? 1.f : .35f)); g.strokePath (p, J::PathStrokeType (2.2f)); { auto z = p; z.lineTo (q.getRight(), yDe (0)); z.lineTo (q.getX(), yDe (0)); z.closeSubPath(); g.setColour (cc.withAlpha (.13f)); g.fillPath (z); }
@@ -58,7 +69,7 @@ struct PainelBasico : J::Component, J::Timer
     }
     void resized() override
     {
-        auto r = getLocalBounds().reduced (6); const int alt = J::jlimit (96, 120, r.getHeight() / 5); graf = r.removeFromTop (std::max (120, r.getHeight() - 3 * (alt + 32) - 18)); r.removeFromTop (6); const int cab = 30;
+        auto r = getLocalBounds().reduced (6); const int alt = J::jlimit (82, 116, r.getHeight() / 7); { auto t = r.removeFromTop (28).withTrimmedBottom (4); bPlug.setBounds (t.removeFromRight (128)); t.removeFromRight (5); bCong.setBounds (t.removeFromRight (90)); t.removeFromRight (5); bEsp.setBounds (t.removeFromRight (100)); } graf = r.removeFromTop (std::max (120, r.getHeight() - 3 * (alt + 32) - 18)); r.removeFromTop (6); const int cab = 30;
         auto linha = [&] { auto x = r.removeFromTop (alt + cab); r.removeFromTop (6); return x; }; auto poe = [&] (int c, J::Rectangle<int> q, std::initializer_list<int> ks, int folga) { caixa[c] = q; q = q.reduced (6, 4); lig[c].setBounds (q.removeFromTop (24).removeFromLeft (std::min (150, q.getWidth()))); q.removeFromTop (2); q.removeFromRight (folga); const int w = q.getWidth() / (int) ks.size(); for (int k : ks) if (auto* g = giro (k)) g->setBounds (q.removeFromLeft (w)); };
         auto a = linha(); poe (0, a.removeFromLeft (a.getWidth() / 5), { Basico::hpfF }, 0); a.removeFromLeft (6); auto a1 = a; caixa[1] = a.withHeight (alt + cab); { auto q = a1.reduced (6, 4); lig[1].setBounds (q.removeFromTop (24).removeFromLeft (150)); zera.setBounds (q.withY (a1.getY() + 4).withHeight (24).removeFromRight (100)); q.removeFromTop (2); const int w = q.getWidth() / 12; for (int k = Basico::f1; k <= Basico::q4; ++k) if (auto* g = giro (k)) g->setBounds (q.removeFromLeft (w)); }
         a = linha(); poe (2, a, { Basico::gateT, Basico::gateR, Basico::gateS }, 26); a = linha(); poe (3, a, { Basico::compT, Basico::compR, Basico::compA, Basico::compS, Basico::compG }, 26);

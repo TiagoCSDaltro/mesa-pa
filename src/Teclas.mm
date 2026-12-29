@@ -1,6 +1,8 @@
 #import <AppKit/AppKit.h>
 #include "Teclas.h"
 #include <map>
+#include <IOKit/ps/IOPowerSources.h>
+bool naTomada() { CFTypeRef i = IOPSCopyPowerSourcesInfo(); if (i == nullptr) return true; CFStringRef t = IOPSGetProvidingPowerSourceType (i); const bool b = t != nullptr && CFStringCompare (t, CFSTR (kIOPMBatteryPowerKey), 0) == kCFCompareEqualTo; CFRelease (i); return ! b; }
 static id monitorDeTeclas = nil;
 static juce::String nomeDaTecla (NSEvent* e)
 {

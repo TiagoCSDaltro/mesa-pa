@@ -310,6 +310,27 @@ struct PainelGravador : J::Component, J::Timer
     }
 };
 
+struct PainelConf : J::Component, J::ListBoxModel, J::Timer      // conferencia antes do culto
+{
+    Mesa& m; std::function<void (int)> ir; std::vector<Mesa::Ponto> v; J::ListBox lista { {}, this }; J::TextButton de { U ("Recomeçar") }; J::String titulo, sub; J::Colour cor;
+    PainelConf (Mesa& x, std::function<void (int)> f) : m (x), ir (std::move (f)) { addAndMakeVisible (lista); addAndMakeVisible (de); de.setTooltip (U ("Esquece o som que já passou e ouve os canais de novo")); lista.setRowHeight (54); lista.setColour (J::ListBox::backgroundColourId, Cor::fundo); de.onClick = [this] { m.conferindo (true); timerCallback(); }; m.conferindo (true); setSize (700, 620); timerCallback(); startTimerHz (3); }
+    static J::Colour corDe (Mesa::Nota n) { return n == Mesa::erro ? Cor::verm : n == Mesa::olhar ? Cor::ambar : n == Mesa::certo ? Cor::verde : Cor::fraco; }
+    void timerCallback() override
+    {
+        m.conferindo(); v = m.conferir(); int e = 0, o = 0; for (auto& p : v) { e += p.n == Mesa::erro; o += p.n == Mesa::olhar; } cor = corDe (e ? Mesa::erro : o ? Mesa::olhar : Mesa::certo); titulo = e ? J::String (e) + (e == 1 ? " ponto para resolver" : " pontos para resolver") : o ? J::String (o) + (o == 1 ? " ponto para olhar" : " pontos para olhar") : U ("Tudo certo para o culto"); sub = e || o ? U ("Clique num ponto para ir até ele. A lista se atualiza sozinha.") : U ("Pode fechar esta janela."); lista.updateContent(); lista.repaint(); repaint();
+    }
+    int getNumRows() override { return (int) v.size(); }
+    void paintListBoxItem (int i, J::Graphics& g, int w, int h, bool) override
+    {
+        if (i >= (int) v.size()) return; auto& p = v[(size_t) i]; auto r = J::Rectangle<float> (0, 0, (float) w, (float) h - 5); g.setColour (Cor::cartao); g.fillRoundedRectangle (r, 5); g.setColour (corDe (p.n)); g.fillRoundedRectangle (r.removeFromLeft (5), 2.5f); r.removeFromLeft (12); r.removeFromRight (p.id >= 0 ? 26.f : 8.f); if (p.id >= 0) { g.setFont (J::FontOptions (20.f)); g.drawText (U ("›"), J::Rectangle<float> ((float) w - 24, 0, 16, (float) h - 7), J::Justification::centred); }
+        auto a = p.d.isEmpty() ? r : r.removeFromTop (r.getHeight() * .54f); g.setColour (Cor::texto); g.setFont (J::FontOptions (15.f, J::Font::bold)); g.drawFittedText (p.t, a.toNearestInt(), p.d.isEmpty() ? J::Justification::centredLeft : J::Justification::bottomLeft, 1, .75f); if (p.d.isNotEmpty()) { g.setColour (Cor::fraco); g.setFont (J::FontOptions (13.f)); g.drawFittedText (p.d, r.toNearestInt(), J::Justification::centredLeft, 1, .8f); }
+    }
+    J::String getTooltipForRow (int i) override { return i < (int) v.size() ? v[(size_t) i].t : J::String(); }
+    void listBoxItemClicked (int i, const J::MouseEvent&) override { if (i < (int) v.size() && v[(size_t) i].id >= 0 && ir) ir (v[(size_t) i].id); }
+    void paint (J::Graphics& g) override { g.fillAll (Cor::fundo); auto r = getLocalBounds().reduced (16).removeFromTop (50).withTrimmedRight (140); g.setColour (cor); g.setFont (J::FontOptions (24.f, J::Font::bold)); g.drawText (titulo, r.removeFromTop (30), J::Justification::centredLeft); g.setColour (Cor::fraco); g.setFont (J::FontOptions (13.5f)); g.drawText (sub, r, J::Justification::centredLeft); }
+    void resized() override { auto r = getLocalBounds().reduced (16); de.setBounds (r.removeFromTop (50).removeFromRight (124).withSizeKeepingCentre (124, 34)); r.removeFromTop (10); lista.setBounds (r); }
+};
+
 struct PainelQueda : J::Component                      // depois de uma queda: quem foi e o que fazer
 {
     J::String titulo, texto; J::TextButton certo { "Entendi" }, tira { "Deixar este plugin inativo" }, copia { U ("Copiar relatório") };

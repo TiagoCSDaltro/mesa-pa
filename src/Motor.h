@@ -20,6 +20,7 @@
  #include <immintrin.h>
 #endif
 #include "Basico.h"
+#include "Espectro.h"
 #include <pthread.h>
 
 namespace motor
@@ -48,7 +49,8 @@ struct Sinal                                        // acorda um ajudante sem tr
    #endif
 };
 // Qual plugin cada nucleo esta rodando agora. O vigia le isto (memoria em arquivo) para saber quem derrubou ou travou a mesa.
-constexpr int kMarcas = kAjudantes + 2;            // a ultima e a linha da tela preparando um plugin
+constexpr int kMarcas = kAjudantes + 3;            // a penultima e a saida a parte
+                                                    // a ultima e a linha da tela preparando um plugin
 inline std::atomic<int> marcasAqui[kMarcas] {}; inline std::atomic<int>* marcas = marcasAqui; inline std::atomic<pthread_t> donos[kMarcas] {};      // donos: em que linha de execucao cada marca esta, para saber quem caiu
 
 struct Processador                                  // um plugin (ou um teste)
@@ -397,6 +399,7 @@ public:
     }
     double taxa() const { return sr; } int blocoAtual() const { return bloco; }
 
+    Escuta olho; std::array<Lupa, 4> lupas; std::function<void (const float*, const float*, const float*, const float*, int)> aLado;      // o que os analisadores escutam: o P.A. pronto e ate 4 faixas. aLado: copia para a saida a parte (antes e depois do fader)
     std::atomic<float> teto { 1.f };                 // enquanto os plugins voltam depois de uma queda, o P.A. fica mais baixo
     std::vector<FaixaPtr> faixas; FaixaPtr master; std::array<FaixaPtr, kDcas> dca;   // dca nunca troca de objeto
 
@@ -482,12 +485,13 @@ private:
         for (auto& no : nos)
         {
             auto& f = *no.f; const int c = f.saidaFis.load (rx);
-            if (c >= 0)
+            if (const bool pa = &f == master.get(); c >= 0 || pa)
             {
                 const float *l = f.l.data(), *r = f.r.data();
                 for (int i = 0; i < n; ++i) { const float x = (float) (i + 1) / (float) n, ab = abre0 + (abre - abre0) * x; tl[i] = l[i] * (f.gL0 + (f.gL - f.gL0) * x) * ab; tr[i] = r[i] * (f.gR0 + (f.gR - f.gR0) * x) * ab; }
                 if (no.atr && f.tipo != Tipo::canal) { no.atr->gravar (tl, tr, n); no.atr->ler (tl, tr, n, no.espera + (int) std::lround (f.atrasoMs.load (rx) * sr / 1000), f.atrAtual); no.atr->avancar (n); }
                 if (f.limLig.load (rx)) limitar (f, tl, tr, n); else f.limG = 1.f;
+                if (pa) { olho.gravar (tl, tr, n); if (aLado) aLado (l, r, tl, tr, n); } if (c >= 0)
                 for (int i = 0; i < n; ++i) { if (c < nOut && out[c]) out[c][ini + i] += tl[i]; if (c + 1 < nOut && out[c + 1]) out[c + 1][ini + i] += tr[i]; }
             }
             const float fo = passo (f.gFone, f.noFone.load (rx) ? 1.f : 0.f, pK);
@@ -550,7 +554,9 @@ private:
             }
             trimar (no);
         }
+        for (auto& z : lupas) if (z.id.load (rx) == f.id) z.antes.gravar (l, r, n);
         f.basico.processar (l, r, n, sr);
+        for (auto& z : lupas) if (z.id.load (rx) == f.id && ! z.onde.load (rx)) z.depois.gravar (l, r, n);
 
         for (size_t i = 0; i < no.ins.size(); ++i)
         {
@@ -558,6 +564,7 @@ private:
             const float u = no.ins[i]->processar (l, r, n, no.lat[i], sr, th, kl, kr); if (u > w.uso) { w.uso = u; w.uid = no.ins[i]->uid.load (rx); }
         }
 
+        for (auto& z : lupas) if (z.id.load (rx) == f.id && z.onde.load (rx)) z.depois.gravar (l, r, n);
         float g = f.fader.load (rx); bool mudo = f.mudo.load (rx);
         for (unsigned m = f.dcas.load (rx), i = 0; i < kDcas; ++i) if (m >> i & 1u) { g *= dca[i]->fader.load (rx); mudo |= dca[i]->mudo.load (rx); }
         if (mudo || f.aguarda.load (rx)) g = 0.f;

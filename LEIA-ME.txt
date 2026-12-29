@@ -55,3 +55,8 @@ SE CAIR: reabre sozinha e diz qual plugin foi. Plugin que derruba ao abrir, ou q
 AJUSTE DE PLUGIN: guardado sozinho uns 2 segundos depois de soltar o controle.
 SESSAO COM DEFEITO: abre a copia boa mais nova e guarda a ruim a parte.
 FALHAS: Copiar relatorio leva tudo; o diario fica em falhas.txt.
+CANAL PRONTO: botao direito no nome do canal > Canal pronto. Guarda plugins, basico, trim e cor com um nome e aplica em qualquer canal. A entrada nao muda.
+CONFERIR ANTES DO CULTO: Sessao > Conferir antes do culto (no iPad, o botao do certinho). Placa, entradas, mutes, MASTER, bateria, espaco em disco. Clique num item para ir ate ele.
+ANALISADOR DO CANAL: em Basico. Cinza antes do equalizador, azul depois, linha fina o pico dos ultimos segundos. "Com os plugins": o azul passa a ser o som depois do rack. "Microfonia?" aparece quando ha um apito so, parado.
+ANALISADOR DO MASTER: na faixa, no lugar das mandadas. Clique abre grande: frequencias, nivel, fase e abertura do estereo. So mostra, nao mexe no som. Os envios do MASTER para matrizes ficam em Rotas e no botao direito do analisador.
+SAIDA A PARTE: botao "+ a parte" no MASTER. Um plugin (ListenTo, por exemplo) recebe uma copia do P.A. sem entrar na cadeia e sem somar atraso. Se ele demorar ou travar, o P.A. nao espera. Botao direito: antes ou depois do fader, desligar, trocar, tirar.

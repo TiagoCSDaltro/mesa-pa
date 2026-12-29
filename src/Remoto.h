@@ -28,6 +28,19 @@ struct Remoto : J::AsyncUpdater
     }
     void bater() { batida = J::Time::getMillisecondCounter(); if (mexeuFora.exchange (false)) m.sujo = true; if (conta % 8 == 0 || rapidas.empty()) { std::map<int, FaixaPtr> n; for (auto& f : m.todas()) if (! f->oculta) n[f->id] = f; std::lock_guard<std::mutex> g (tRap); rapidas.swap (n); } }
     // -------- gravacao --------
+    // -------- analisador no iPad: cada aparelho pode olhar uma faixa; ate 3 ao mesmo tempo --------
+    struct Olho { int faixa = -1, onde = 0; J::uint32 t = 0; }; std::map<int, Olho> olhos; J::uint32 tEsp = 0;
+    static J::String letras (const std::array<float, Espectro::B>& v) { J::String s; s.preallocateBytes (200); for (int i = 0; i < Espectro::B; ++i) s << J::String::charToString ((J::juce_wchar) (48 + J::jlimit (0, 74, J::roundToInt ((v[(size_t) i] + 84) * 74 / 84)))); return s; }      // -84 a 0 dB em letras simples; a barra invertida (92) e trocada no fim
+    void passoOlhos()
+    {
+        const auto t2 = J::Time::getMillisecondCounter(); const float dt = (float) std::min (.25, (t2 - tEsp) / 1000.0); tEsp = t2; int k = 1;
+        for (auto i = olhos.begin(); i != olhos.end();) { if (i->second.faixa < 0 || t2 - i->second.t > 6000) { i = olhos.erase (i); continue; } if (k > 3) break; auto& w = i->second; m.lupa (k, w.faixa, w.onde); m.passoLupa (k, dt); auto& a = m.esp[(size_t) k * 2]; auto& d = m.esp[(size_t) k * 2 + 1];
+            J::String s = "{\"t\":\"esp\",\"i\":" + J::String (w.faixa) + ",\"a\":\"" + letras (a.db) + "\",\"d\":\"" + letras (d.db) + "\",\"p\":\"" + letras (d.pico) + "\",\"mf\":[" + J::String (J::roundToInt (d.mfHz)) + "," + J::String (J::roundToInt (d.mfDb)) + "]"; s = s.replace ("\\", "\\\\");
+            if (w.faixa == 0) { auto& q = m.analise; s << ",\"pa\":{\"f\":" << J::String (q.fase, 2) << ",\"s\":" << (q.som ? 1 : 0) << ",\"n\":[" << J::String (q.picoL, 1) << "," << J::String (q.picoR, 1) << "," << J::String (q.rmsL, 1) << "," << J::String (q.rmsR, 1) << "],\"l\":["; for (int z = 0; z < AnalisePA::A; ++z) s << (z ? "," : "") << J::roundToInt (q.leque[(size_t) z] * 100); s << "],\"e\":\"" << letras (q.e.db).replace ("\\", "\\\\") << "\"}"; }
+            rede.mandar (i->first, s + "}"); ++k; ++i; }
+        for (; k < 4; ++k) if (m.motor.lupas[(size_t) k].id >= 0) m.motor.lupas[(size_t) k].id = -1;
+    }
+    J::uint32 vendoConf = 0; J::String conf; J::String contarConf() { J::Array<J::var> l; for (auto& x : m.conferir()) l.add (J::Array<J::var> { (int) x.n, x.t, x.d, x.id }); auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "conf"); o->setProperty ("l", l); return J::JSON::toString (r, true); }
     J::String fita; J::String contarFita()
     {
         auto* o = new J::DynamicObject(); J::var r (o); auto& g = m.gravador; o->setProperty ("t", "fita"); o->setProperty ("r", g.gravando() ? (int) g.segundos() : -1); o->setProperty ("p", g.tocando()); o->setProperty ("q", (int) m.posicaoGrav()); o->setProperty ("d", (int) m.gravDur); o->setProperty ("rep", m.gravRepete); o->setProperty ("n", m.gravAtual == J::File() ? J::String() : m.gravAtual.getFileName()); int k = -1; J::Array<J::var> gs, ts;
@@ -78,6 +91,9 @@ struct Remoto : J::AsyncUpdater
             else if (o == "toque" && d["x"].isDouble() | d["x"].isInt()) { auto& a = abertos[p.cliente]; const double x = d["x"], y = d["y"]; const int fa = d["f"]; if (a.espelho && a.uid && std::isfinite (x) && std::isfinite (y) && fa >= 0 && fa <= 2) if (auto q = achar (a.uid)) { Encaixe::Alvo al; if (t.espelhar (q, al)) { a.tToque = J::Time::getMillisecondCounter(); Encaixe::toque (al, J::jlimit (0.0, 1.0, x), J::jlimit (0.0, 1.0, y), fa); plug (q)->avisado(); } } }
             else if (o == "plug") { auto& a = abertos[p.cliente]; a.espelho = false; a.uid = 0; a.ps.clear(); if (auto q = achar (d["u"])) abrirPlug (p.cliente, a, q); }
             else if (o == "par" && std::isfinite (v)) { if (auto q = achar (d["u"]); q && plug (q)->inst) { auto& ps = plug (q)->inst->getParameters(); const int k = d["k"].isInt() ? (int) d["k"] : -1; if (k >= 0 && k < ps.size() && ps[k]->isAutomatable()) { ps[k]->setValue ((float) J::jlimit (0.0, 1.0, v)); m.guardarDepois (q, J::Time::getMillisecondCounter()); } } }
+            else if (o == "pronto" && f) { const auto n = d["n"].toString(); if (m.prontos.contains (n)) { aviso (p.cliente, t.porPronto (i, n)); tudo = true; } }
+            else if (o == "salvaPronto" && f && f->tipo != Tipo::dca) { const auto n = d["n"].toString().trim().substring (0, 60); if (n.isNotEmpty()) { if (Mesa::arqPronto (n).existsAsFile() && ! (bool) d["v"]) aviso (p.cliente, U ("Já existe ") + n + U (". Use outro nome.")); else aviso (p.cliente, t.salvarPronto (i, n)); } }
+            else if (o == "confere") { m.conferindo ((bool) d["v"]); vendoConf = J::Time::getMillisecondCounter() + 8000; if ((bool) d["v"]) conf.clear(); }
             else if (o == "rec") { if ((bool) d["v"]) { if (const auto e = t.gravarFita(); e.isNotEmpty()) aviso (p.cliente, e); } else t.pararFita(); }
             else if (o == "toca") { if ((bool) d["v"]) { if (const auto e = t.tocarJa(); e.isNotEmpty()) aviso (p.cliente, e); } else t.tocarFita (false); }
             else if (o == "ponto" && std::isfinite (v)) m.irPara (v);
@@ -88,12 +104,16 @@ struct Remoto : J::AsyncUpdater
             else if (o == "religa") { if (auto q = achar (d["u"])) { m.religar (q); tudo = true; } }
             else if (o == "comp") { if (auto q = achar (d["u"])) { q->compensar = (bool) d["v"]; m.motor.publicar(); m.sujo = true; tudo = true; } }
             else if (o == "dobro") { if (auto q = achar (d["u"])) aviso (p.cliente, t.porDobro (q, (bool) d["v"])); }
-            else if (o == "insLiga") { if (auto q = achar (d["u"])) { if (q->falhou) m.religar (q); q->ligado = (bool) d["v"]; m.sujo = true; tudo = true; } }
+            else if (o == "insLiga") { if (auto q = achar (d["u"])) { if (q == m.lado.i) { t.ligarLado ((bool) d["v"]); tudo = true; continue; } if (q->falhou) m.religar (q); q->ligado = (bool) d["v"]; m.sujo = true; tudo = true; } }
             else if (o == "nome" && f) { f->nome = d["v"].toString().trim().substring (0, 40).toStdString(); m.sujo = true; tudo = true; }
             else if (o == "cor" && f) { const auto c = d["v"].toString(); if (c.length() == 7 && c[0] == '#' && c.substring (1).containsOnly ("0123456789abcdefABCDEF")) m.cores[i] = J::Colour::fromString ("ff" + c.substring (1)); else m.cores.erase (i); m.sujo = true; tudo = true; }
             else if (o == "lista") mandarLista (p.cliente);
             else if (o == "foto") mandarFoto (p.cliente, d["id"].toString());
             else if (o == "por" && f && f->tipo != Tipo::dca) { auto k = porId.find (d["id"].toString()); std::shared_ptr<Insert> n; J::String e; if (k == porId.end()) e = U ("Plugin não encontrado neste Mac."); else t.colocarPlugin (f, k->second, e, n); if (n) { t.fotografarEscondido (n); const auto x = contarCanal (*f); auto& a = abertos[p.cliente]; if (a.faixa == i) { a.rack = x; rede.mandar (p.cliente, x); } rede.mandar (p.cliente, "{\"t\":\"posto\",\"u\":" + J::String (n->uid) + "}"); } else aviso (p.cliente, e); }
+            else if (o == "ladoPor") { auto k = porId.find (d["id"].toString()); const auto e = k == porId.end() ? U ("Plugin não encontrado neste Mac.") : t.porLado (k->second); if (e.isNotEmpty()) aviso (p.cliente, e); else rede.mandar (p.cliente, "{\"t\":\"posto\",\"u\":" + J::String (m.lado.i->uid) + "}"); tudo = true; }
+            else if (o == "ladoPos") { m.lado.posFader = (bool) d["v"]; m.sujo = true; tudo = true; }
+            else if (o == "esp") { olhos[p.cliente] = { i, (int) d["k"], J::Time::getMillisecondCounter() }; }
+            else if (o == "tirar" && m.lado.i && achar (d["u"]) == m.lado.i) { t.tirarLado(); tudo = true; }
             else if (o == "tirar" || o == "subir") { if (auto q = achar (d["u"])) for (auto& x : m.todas()) { auto& v2 = x->inserts; const auto at = std::find (v2.begin(), v2.end(), q); if (at == v2.end()) continue; if (o == "tirar") { const auto n = plug (q)->desc.name; t.tirarPlugin (x, q); aviso (p.cliente, n + " tirado do canal."); } else { const int k = (int) (at - v2.begin()), a = k + ((int) d["v"] < 0 ? -1 : 1); if (a >= 0 && a < (int) v2.size()) { std::swap (v2[(size_t) k], v2[(size_t) a]); m.motor.publicar(); m.sujo = true; if (auto* rk = t.rack()) rk->montar(); tudo = true; } } break; } }
             else if (o == "fav") { if (auto q = achar (d["u"]); q && d["k"].isInt()) { auto& s = favs[plug (q)->desc.createIdentifierString()]; if ((bool) d["v"]) s.insert ((int) d["k"]); else s.erase ((int) d["k"]); guardarFavs(); } }
             else if (o == "semSolo") t.tirarSolos();
@@ -143,7 +163,7 @@ struct Remoto : J::AsyncUpdater
     J::String contarCanal (const Faixa& f)
     {
         auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "canal"); o->setProperty ("i", f.id); int s = 0; J::Array<J::var> pl;
-        for (auto& i : f.inserts) { auto* p = new J::DynamicObject(); const bool ruim = i->falhou || ! plug (i)->inst; const int l = i->ativo ? plug (i)->latencia() : 0; s += l; p->setProperty ("u", i->uid.load()); p->setProperty ("lc", i->compensar); p->setProperty ("db", plug (i)->querDobro); p->setProperty ("lt", plug (i)->latencia()); p->setProperty ("n", plug (i)->desc.name); p->setProperty ("id", plug (i)->desc.createIdentifierString()); p->setProperty ("im", Fotos::arq (plug (i)->desc).existsAsFile() ? 1 : 0); p->setProperty ("f", plug (i)->desc.manufacturerName); p->setProperty ("e", ruim ? 3 : ! i->ativo ? 2 : i->ligado ? 1 : 0); p->setProperty ("ms", txtMs (m.ms (l))); if (i->elo) p->setProperty ("v", 1); pl.add (J::var (p)); }
+        auto um = [&] (const std::shared_ptr<Insert>& i, bool la) { auto* p = new J::DynamicObject(); const bool ruim = i->falhou || ! plug (i)->inst; const int l = i->ativo && ! la ? plug (i)->latencia() : 0; s += l; p->setProperty ("u", i->uid.load()); p->setProperty ("lc", i->compensar); p->setProperty ("db", plug (i)->querDobro); p->setProperty ("lt", plug (i)->latencia()); p->setProperty ("n", plug (i)->desc.name); p->setProperty ("id", plug (i)->desc.createIdentifierString()); p->setProperty ("im", Fotos::arq (plug (i)->desc).existsAsFile() ? 1 : 0); p->setProperty ("f", plug (i)->desc.manufacturerName); p->setProperty ("e", ruim ? 3 : ! i->ativo ? 2 : i->ligado ? 1 : 0); p->setProperty ("ms", txtMs (m.ms (l))); if (i->elo) p->setProperty ("v", 1); if (la) { p->setProperty ("ld", m.lado.posFader ? 2 : 1); p->setProperty ("ms", J::String()); } pl.add (J::var (p)); }; for (auto& i : f.inserts) um (i, false); if (f.tipo == Tipo::master && m.lado.i) um (m.lado.i, true);
         o->setProperty ("pl", pl); o->setProperty ("ms", txtMs (m.ms (s))); o->setProperty ("tot", txtMs (m.ms (m.motor.latenciaDe (f.id)))); return J::JSON::toString (r, true);
     }
     void abrirPlug (int cliente, Aberto& a, const std::shared_ptr<Insert>& q)      // lista de controles do plugin, com os nomes que ele mesmo da
@@ -171,7 +191,7 @@ struct Remoto : J::AsyncUpdater
     }
     J::String contarMesa()
     {
-        auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "mesa"); J::Array<J::var> pg, fx, at, ce; const char* n[] { "1-16", "17-32", "33-48", "49-64", "FX", "Grupos", "Matrizes", "DCA" };
+        auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "mesa"); { J::Array<J::var> z; for (auto& x : m.prontos) z.add (x); o->setProperty ("prontos", z); } J::Array<J::var> pg, fx, at, ce; const char* n[] { "1-16", "17-32", "33-48", "49-64", "FX", "Grupos", "Matrizes", "DCA" };
         for (int k = 0; k < 8 + (int) m.paginas.size(); ++k) { auto* p = new J::DynamicObject(); p->setProperty ("n", k < 8 ? J::String (n[k]) : m.paginas[(size_t) (k - 8)].nome); J::Array<J::var> ids; for (auto& f : t.daPagina (k)) if (! f->oculta) ids.add (f->id); p->setProperty ("ids", ids); pg.add (J::var (p)); }
         for (auto& f : m.todas()) { if (f->oculta) continue; auto* p = new J::DynamicObject(); p->setProperty ("i", f->id); p->setProperty ("n", U (rotulo (*f).c_str())); p->setProperty ("nm", U (f->nome.c_str())); if (f->tipo == Tipo::dca) p->setProperty ("d", U (f->nome.c_str())); p->setProperty ("t", (int) f->tipo); if (m.cores.count (f->id)) p->setProperty ("c", "#" + m.cor (f->id).toDisplayString (false)); fx.add (J::var (p)); }
         for (int k = 0; k < 16; ++k) { auto& a = m.atalhos[(size_t) k]; if (a.tipo == Atalho::nada) continue; auto* p = new J::DynamicObject(); p->setProperty ("i", k); p->setProperty ("n", t.nomeAtalho (a, k)); p->setProperty ("t", a.tipo); if (a.tipo == Atalho::pagina) p->setProperty ("p", a.valor); if (a.temCor) p->setProperty ("c", "#" + a.cor.toDisplayString (false)); at.add (J::var (p)); }
@@ -188,6 +208,8 @@ struct Remoto : J::AsyncUpdater
     {
         bater(); if (! ligado) return; auto cs = rede.clientes(); if (cs.empty()) { if (! vendo.empty()) { esquecer(); t.fecharEspelho(); } return; } ++conta;
         for (auto& f : m.todas()) { auto& p = pico[f->id]; p[0] = std::max ({ p[0], f->vis[0], f->vis[1] }); p[1] = std::max ({ p[1], f->vis[2], f->vis[3] }); }
+        if (conta % 3 == 0) passoOlhos();
+        if (conta % 10 == 0 && vendoConf && J::Time::getMillisecondCounter() < vendoConf) if (auto x = contarConf(); x != conf) { conf = x; rede.mandar (0, x); }
         if (conta % 6 == 0) if (auto x = contarFita(); x != fita) { fita = x; rede.mandar (0, x); }
         if (conta % 8 == 0) { auto x = contarMesa(); if (x != mesa) { const bool primeira = mesa.isEmpty(); mesa = x; if (! primeira) rede.mandar (0, x); } }
         if (auto x = juntar (false); x.isNotEmpty()) rede.mandar (0, "{\"t\":\"v\",\"f\":{" + x + "}}"); if (auto x = contarGeral(); x != geral) { geral = x; rede.mandar (0, x); }
