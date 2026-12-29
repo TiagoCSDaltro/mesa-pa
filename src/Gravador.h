@@ -10,6 +10,7 @@ struct Gravador : J::Thread
     void taxa (double x) { if (x != sr) { if (gravando()) parar(); if (tocando()) pararToque(); } sr = x; }
     bool gravando() const { return g != nullptr; } bool tocando() const { return t != nullptr; }
     double segundos() const { return (double) escritos.load() / sr; } int perdidos() const { return perdas; } bool discoFalhou() const { return falhou; } bool encheu() const { return cheio; }
+    double agora() const { return g && g->a ? (double) (g->a->f.getNumReady() + escritos.load()) / sr : segundos(); }      // conta tambem o que ainda vai para o disco: e o instante certo para marcar
     static constexpr J::int64 reserva = 3000000000ll;      // para de gravar antes de faltar espaco para o Mac e para a sessao
     double porSegundo (int pistas) const { return sr * 3.0 * pistas; } int pistas() const { return g ? (int) g->w.size() : 0; }
     double cabe (const J::File& onde, int n) const { auto p = onde; while (! p.isDirectory() && p != p.getParentDirectory()) p = p.getParentDirectory(); return n > 0 ? std::max (0.0, (double) (p.getBytesFreeOnVolume() - reserva) / porSegundo (n)) : 0; }      // segundos que ainda cabem
