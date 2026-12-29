@@ -25,7 +25,8 @@ juce_add_gui_app(MesaPA ${ICONE} PRODUCT_NAME "Rack Live" BUNDLE_ID "br.tiago.me
 target_sources(MesaPA PRIVATE src/Main.cpp src/Rede.cpp src/Encaixe.cpp)
 juce_add_binary_data(MesaWeb SOURCES web/ipad.html web/icone.png web/logo.png)
 if(APPLE)
-  target_sources(MesaPA PRIVATE src/Teclas.mm src/EncaixeMac.mm)
+  target_sources(MesaPA PRIVATE src/Teclas.mm src/EncaixeMac.mm src/LerPdf.mm)
+  target_link_libraries(MesaPA PRIVATE "-framework PDFKit" "-framework Quartz")
 endif()
 target_compile_definitions(MesaPA PRIVATE VERSAO_APP="${VERSAO}" MESA_REPO="${MESA_REPO}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1
   $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
