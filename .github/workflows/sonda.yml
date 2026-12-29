@@ -1,0 +1,8 @@
+name: sonda
+on: { push: { branches: [sonda-mac] } }
+jobs:
+  ver:
+    strategy: { fail-fast: false, matrix: { mac: [macos-15, macos-14, macos-26, macos-15-intel] } }
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 3
+    steps: [ { run: "sw_vers; uname -m; xcodebuild -version" } ]
