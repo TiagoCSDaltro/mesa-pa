@@ -80,6 +80,15 @@ int main()
     t.dc (0.2f); OK (perto (t.estavel(), 0.2f) && i->falhou, modo == 0 ? "plugin que solta NaN e isolado, som continua" : modo == 1 ? "plugin que estoura e isolado, som continua" : "plugin que lanca erro e isolado, som continua"); }
   { Rig t (1); auto c = t.m.adicionar (Tipo::canal, "x"); DE (t, c, 0); t.dc (0.5f); t.estavel(); float ant = t.L[63], salto = 0; c->fader = 0;
     for (int b = 0; b < 100; ++b) { t.bloco(); for (float x : t.L) { salto = std::max (salto, std::abs (x - ant)); ant = x; } } OK (salto < 0.004f, "mute/fader sem estalo"); }
+  { // troca suave: 64 amostras por bloco, 48 kHz: 750 blocos = 1 s
+    Rig t (2); auto a = t.m.adicionar (Tipo::canal, "a"), b = t.m.adicionar (Tipo::canal, "b"); DE (t, a, 0); DE (t, b, 1); auto entra = [&] (float x, float y) { for (auto& z : t.in[0]) z = x; for (auto& z : t.in[1]) z = y; };
+    float salto = 0, ant = 0; bool sobe = true; auto anda = [&] (int nb) { for (int k = 0; k < nb; ++k) { t.bloco(); for (float x : t.L) { salto = std::max (salto, std::abs (x - ant)); if (x < ant - 1e-6f) sobe = false; ant = x; } } return ant; };
+    entra (.5f, 0); a->fader = .25f; t.estavel(); ant = t.L[63]; t.m.niveis (1); a->fader = 1.f; const float seg = anda (300); OK (perto (seg, .125f), "segura o som enquanto a musica e montada"); t.m.niveis (2, 1.5f); salto = 0; sobe = true; const float meio = anda (560); const bool noMeio = meio > .2f && meio < .4f && a->vendo > .4f && a->vendo < .8f; const float quase = anda (540); OK (noMeio && quase < .5f && sobe && salto < 2e-5f, "volume desliza sem degrau"); OK (perto (anda (120), .5f) && a->vendo < 0, "chega no valor novo em 1,5 s");
+    t.m.niveis (1); a->fader = .1f; t.m.niveis (2, 3.f); anda (300); a->mudo = true; OK (std::abs (anda (60)) < 1e-4f, "mute no meio da troca cala na hora"); a->mudo = false; OK (perto (anda (100), .05f), "e volta no valor novo");
+    t.m.niveis (1); a->fader = 1.f; t.m.niveis (2, 3.f); anda (300); a->fader = .3f; salto = 0; OK (perto (anda (300), .15f) && salto < .002f, "mao no fader no meio da troca manda, sem degrau");
+    entra (.3f, .2f); a->fader = 1.f; b->fader = 1.f; b->mudo = true; anda (400); t.m.niveis (1); a->mudo = true; b->mudo = false; t.m.niveis (2, 2.f); const float dep = anda (170); OK (dep > .2f + .15f && dep < .5f, "quem entra abre logo; quem sai ainda desce"); OK (perto (anda (1500), .2f), "no fim so quem canta");
+    auto& d = *t.m.dca[0]; b->dcas = 1; anda (50); t.m.niveis (1); d.fader = .5f; t.m.niveis (2, 1.f); const float dm = anda (375); OK (dm > .11f && dm < .19f && perto (anda (450), .1f), "DCA da cena tambem desliza"); d.mudo = true; OK (std::abs (anda (60)) < 1e-4f, "mute do DCA continua na hora"); d.mudo = false;
+    auto fx = t.m.adicionar (Tipo::fx, "f"); auto ev = t.m.envio (b->id, fx->id, true); ev->nivel = 1.f; ev->pre = true; anda (400); t.m.niveis (1); b->mudo = true; t.m.niveis (2, 1.f); salto = 0; anda (300); OK (ant > .1f && salto < .003f, "envio PRE nao corta antes da voz terminar de descer"); OK (std::abs (anda (900)) < 1e-4f, "e fecha junto no fim"); }
   { // tela mexendo em tudo enquanto o audio roda
     Rig t (32); std::atomic<bool> fim { false }; std::atomic<int> maus { 0 }; t.dc (0.01f);
     std::thread a ([&] { while (! fim) { t.bloco(); for (float x : t.L) if (! std::isfinite (x)) maus++; } });
@@ -90,7 +99,7 @@ int main()
       else if (k == 2 && f->inserts.size() < 3) t.m.inserir (*f, std::make_unique<Lat> ((int) (g() % 500)));
       else if (k == 3 && ! f->inserts.empty()) t.m.tirarInsert (*f, f->inserts[0]);
       else if (k == 4 && ! fs.empty()) { int o = fs[g() % fs.size()]->id; if (g() % 2) t.m.definirSaida (f->id, o); else if (g() % 3) { if (auto e = t.m.envio (f->id, o, true)) e->nivel = 0.3f; } else t.m.tirarEnvio (f->id, o); }
-      else if (k == 5) { f->mudo = ! f->mudo; f->solo = g() % 4 == 0; t.m.foneFis = g() % 2 ? 1 : -1; t.m.refazerSolo(); } else f->fader = (float) (g() % 100) / 100.f; }
+      else if (k == 5) { f->mudo = ! f->mudo; f->solo = g() % 4 == 0; t.m.foneFis = g() % 2 ? 1 : -1; t.m.refazerSolo(); if (g() % 3 == 0) t.m.niveis (1); t.m.niveis (2, .05f); } else f->fader = (float) (g() % 100) / 100.f; }
     fim = true; a.join(); printf ("       %d mudancas com o audio rodando\n", ops); OK (maus == 0, "mudancas ao vivo sem som invalido"); }
   { // limiter final, delay, saida propria de grupo e alinhamento
     Rig t (1); auto c = t.m.adicionar (Tipo::canal, "c"); DE (t, c, 0); auto& P = *t.m.master; t.dc (.9f); P.fader = 3.f; OK (perto (t.estavel(), 2.7f), "sem limiter passa como veio"); P.limLig = true; P.limDb = -1.f; const float teto = std::pow (10.f, -1.f / 20); float mx = 0; std::mt19937 g (2); for (int b = 0; b < 3000; ++b) { for (auto& x : t.in[0]) x = ((float) (g() % 2000) / 1000.f - 1) * (b % 7 ? .3f : 1.2f); t.bloco(); for (int i = 0; i < 64; ++i) mx = std::max ({ mx, std::abs (t.L[(size_t) i]), std::abs (t.R[(size_t) i]) }); }

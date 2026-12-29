@@ -20,6 +20,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Baixar JUCE
         run: git clone --depth 1 --branch 9.0.7 https://github.com/juce-framework/JUCE.git "$RUNNER_TEMP/JUCE"
+      - name: Conferir a pagina do iPad
+        run: python3 -c "import re;open('pg.js','w').write('\n'.join(re.findall(r'<script>(.*?)</script>',open('web/ipad.html',encoding='utf-8').read(),re.S)))" && node --check pg.js && rm pg.js
       - name: Testar o motor de audio
         run: clang++ -std=c++20 -O2 -w testes/teste_motor.cpp -o "$RUNNER_TEMP/t" && SEG=5 "$RUNNER_TEMP/t"
       - name: Compilar

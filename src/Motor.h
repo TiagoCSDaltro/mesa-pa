@@ -191,6 +191,7 @@ struct Faixa
     std::atomic<float> trim { 1.f }, fader { 1.f }, pan { 0.f };
     std::atomic<bool> mudo { false }, solo { false }, noFone { false }, fase { false }, usarAuto { true };
     std::atomic<unsigned> dcas { 0 };
+    std::atomic<int> leva { 0 }; std::atomic<float> levaS { 0.f }, vendo { -1.f };      // troca suave. leva: 1 = segura o som onde esta, 2 = vai ate o valor novo em levaS segundos. vendo: onde o fader esta agora no caminho (-1 = parado)
     std::atomic<int> saidaFis { -1 };               // primeiro canal fisico do par (P.A., matrizes e, se quiser, grupos, FX e canais)
     std::atomic<bool> limLig { false }; std::atomic<float> limDb { -1.f }, limGr { 1.f };      // limiter final desta saida; limGr = menor ganho desde a ultima leitura
     std::atomic<float> atrasoMs { 0.f };            // canal: na entrada; saida fisica: na saida
@@ -202,6 +203,7 @@ struct Faixa
     // so a thread de audio:
     std::vector<float> l = std::vector<float> (kBlocoMax), r = std::vector<float> (kBlocoMax);
     std::vector<float> kl = std::vector<float> (kBlocoMax), kr = std::vector<float> (kBlocoMax);      // som que comanda outros plugins
+    float meu = 0.f, lA = 0.f, lAlvo = 0.f, lT = 1.f, lD = 0.f;      // ganho so desta faixa (fader e mute), com a troca suave
     float g = 0.f, pL = 1.f, pR = 1.f; bool calado = false; float gL0 = 0.f, gR0 = 0.f, limG = 1.f; int limSeg = 0, atrAtual = -1;
     Atraso anel; float gTrim = 1.f, gL = 0.f, gR = 0.f, gFone = 0.f; int foneAtual = -1; long long visto = -10;
 };
@@ -224,6 +226,10 @@ public:
         if (id <= 0) id = proximo;
         proximo = std::max (proximo, id + 1);
         auto f = nova (id, t, std::move (nome)); faixas.push_back (f); publicar(); return f;
+    }
+    void niveis (int modo, float s = 0.f)            // 1 = segura todos os volumes como estao; 2 = leva ate os valores novos em s segundos
+    {
+        auto um = [&] (Faixa& f) { f.levaS = s; f.leva.store (modo, std::memory_order_release); }; um (*master); for (auto& d : dca) um (*d); for (auto& f : faixas) um (*f);
     }
     void remover (int id)
     {
@@ -463,7 +469,7 @@ private:
         auto& nos = corrente->nos; ++conta; pIn = in; pNIn = nIn; pIni = ini; pN = n;
         pK = 1.f - std::exp (-(float) n / (float) (sr * 0.008));   // suaviza fader em ~8 ms
         const float abre0 = abre; abre = std::min (teto.load (rx), abre + (float) (n / (sr * 1.5)));   // o som entra em 1,5 s ao abrir
-        for (auto& o : local) { o.uid = 0; o.uso = 0.f; }
+        for (auto& o : local) { o.uid = 0; o.uso = 0.f; } for (auto& d : dca) levar (*d, n);
 
         for (auto& no : nos)
         {
@@ -571,13 +577,23 @@ private:
         }
 
         for (auto& z : lupas) if (z.id.load (rx) == f.id && z.onde.load (rx)) z.depois.gravar (l, r, n);
-        float g = f.fader.load (rx); bool mudo = f.mudo.load (rx);
-        for (unsigned m = f.dcas.load (rx), i = 0; i < kDcas; ++i) if (m >> i & 1u) { g *= dca[i]->fader.load (rx); mudo |= dca[i]->mudo.load (rx); }
+        float g = levar (f, n); bool mudo = g <= 0.f && f.mudo.load (rx);
+        for (unsigned m = f.dcas.load (rx), i = 0; i < kDcas; ++i) if (m >> i & 1u) { g *= dca[i]->meu; mudo |= dca[i]->mudo.load (rx); }
         if (mudo || f.aguarda.load (rx)) g = 0.f;
         const float p = std::clamp (f.pan.load (rx), -1.f, 1.f); f.pL = std::min (1.f, 1.f - p); f.pR = std::min (1.f, 1.f + p); f.g = g; f.calado = mudo;
         f.gL0 = f.gL; f.gR0 = f.gR; f.gL = passo (f.gL, g * f.pL, k); f.gR = passo (f.gR, g * f.pR, k);
         float a = 0, b = 0; picos (l, r, n, a, b); f.saidaM[0].anotar (a * std::max (f.gL0, f.gL)); f.saidaM[1].anotar (b * std::max (f.gR0, f.gR));
         f.anel.gravar (l, r, n);                    // guarda antes do fader: serve para envio PRE e POS
+    }
+    // Troca suave: o fader ja vale o numero novo; so o som caminha ate ele. Quem estava fechado abre em 0,15 s, para nao comer a primeira palavra.
+    // Mao no fader no meio do caminho: o som vai para a mao. Mute apertado no meio: cala na hora.
+    float levar (Faixa& f, int n)
+    {
+        const bool eDca = f.tipo == Tipo::dca; int p = f.leva.load (std::memory_order_acquire); if (p == 1) return f.meu; const float alvo = ! eDca && f.mudo.load (rx) ? 0.f : f.fader.load (rx);
+        if (p == 2) { if (! f.leva.compare_exchange_strong (p, 0)) return f.meu; f.lA = f.meu; f.lAlvo = alvo; f.lD = ! eDca && f.meu < .001f ? .15f : f.levaS.load (rx); f.lT = alvo == f.meu || f.lD <= 0.f ? 1.f : 0.f; }
+        if (f.lT < 1.f && alvo != f.lAlvo) { if (alvo <= 0.f) f.lT = 1.f; else { f.lA = f.meu; f.lAlvo = alvo; f.lD = .1f; f.lT = 0.f; } }
+        if (f.lT < 1.f) { f.lT = std::min (1.f, f.lT + (float) (n / (sr * f.lD))); const float a = std::cbrt (f.lA), x = a + (std::cbrt (alvo) - a) * f.lT; f.meu = f.lT >= 1.f ? alvo : x * x * x; } else f.meu = alvo;
+        f.vendo.store (f.lT < 1.f && alvo > 0.f && f.lA > .001f ? f.meu : -1.f, rx); return f.meu;
     }
     static float passo (float g0, float alvo, float k) { const float g = g0 + (alvo - g0) * k; return std::abs (g - alvo) < 1e-5f ? alvo : g; }
     static void picos (const float* l, const float* r, int n, float& a, float& b) { a = b = 0; for (int i = 0; i < n; ++i) { a = std::max (a, std::abs (l[i])); b = std::max (b, std::abs (r[i])); } }
