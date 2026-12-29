@@ -184,6 +184,7 @@ inline std::string rotulo (const Faixa& f)            // sem nome dado pelo usua
 }
 
 #include "Midi.h"
+#include "Espectro.h"
 #include "Gravador.h"
 #include "Lado.h"
 class Mesa : public J::AudioIODeviceCallback, private J::ChangeListener, private J::Timer

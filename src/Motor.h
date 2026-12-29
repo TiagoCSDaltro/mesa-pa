@@ -20,7 +20,8 @@
  #include <immintrin.h>
 #endif
 #include "Basico.h"
-#include "Espectro.h"
+#include <functional>
+#include "Escuta.h"
 #include "Cacador.h"
 #include "Volume.h"
 #include <pthread.h>
