@@ -563,6 +563,7 @@ struct Aba : J::Component                            // botao de pagina com mini
 #include "Paginas.h"
 #include "Teste.h"
 
+struct FolhaViva : J::Component { virtual void textos() = 0; virtual void medir() = 0; }; inline std::unique_ptr<J::Component> criarPatch (Mesa&, Tela&, int& aba, const std::vector<FaixaPtr>&);
 class Tela : public J::Component, private J::Timer
 {
 public:
@@ -644,7 +645,7 @@ public:
     // -------- limpar e nomear --------
     void limparFaixa (int id, bool tudo) { auto f = m.motor.achar (id); if (! f) return; for (auto& i : f->inserts) fecharJanela (i.get()); if (tudo) m.resetar (*f); else m.tirarPlugins (*f); textos(); avisar (tudo ? U ("Canal resetado. Para voltar: botão direito no nome > Limpar > Desfazer.") : U ("Plugins apagados. Para voltar: botão direito no nome > Limpar > Desfazer."), 6000); }
     void desfazerLimpeza() { const int id = m.motor.achar (m.faixaLimpa ? m.faixaLimpa->getIntAttribute ("id") : -1) ? m.faixaLimpa->getIntAttribute ("id") : -1; if (id < 0) return; for (auto& i : m.motor.achar (id)->inserts) fecharJanela (i.get()); m.desfazerLimpeza(); textos(); avisar (U ("Canal de volta como estava."), 3000); }
-    FaixaUI* faixaNaTela (int id) { if (painel) return painel->f->id == id ? &painel->faixa : nullptr; for (auto& c : cartoes) if (c->f->id == id) return c.get(); if (auto* q = dynamic_cast<PainelRotas*> (folha.get())) for (auto& l : q->ls) if (l->f->id == id) return l.get(); return nullptr; }
+    FaixaUI* faixaNaTela (int id) { if (painel) return painel->f->id == id ? &painel->faixa : nullptr; for (auto& c : cartoes) if (c->f->id == id) return c.get(); if (auto* q = rotas()) for (auto& l : q->ls) if (l->f->id == id) return l.get(); return nullptr; }
     void nomearVizinho (int id, int d)
     {
         auto v = daPagina (m.pagina); int k = -1; for (int i = 0; i < (int) v.size(); ++i) if (v[(size_t) i]->id == id) k = i; if (k < 0) return; k += d; int alvo = -1;
@@ -763,7 +764,7 @@ public:
         if ((arr.id >= 0 || arrP.i) && ! emMao) for (auto& c : cartoes) if (c && c->f->id == (arrP.i ? arrP.de : arr.id)) { emMao = std::move (c); addAndMakeVisible (*emMao); emMao->setAlpha (0.f); emMao->setBounds (-400, 0, emMao->getWidth(), emMao->getHeight()); break; }      // continua recebendo o mouse durante o arraste
         emMaoAqui = false; cartoes.erase (std::remove (cartoes.begin(), cartoes.end(), nullptr), cartoes.end()); cartoes.clear(); pista.removeAllChildren(); folha.reset(); vista.setVisible (canal < 0 && modo == 0); lado.sel = vista2(); lado.repaint(); for (auto* b : { &bPlug, &bPlaca, &bTema, &bIpad, &bAtual, &bNuc, &bMidi, &bGrav, &bTeste, &bConf }) b->setVisible (modo == 4 && canal < 0);
         if (canal < 0 && modo == 2) folha = std::make_unique<PainelCenas> (m, [this] (int k) { carregarCena (k); }, [this] (J::String s) { avisar (s, 3000); }, [this] { textos(); });
-        if (canal < 0 && modo == 3) { auto fs = daPagina (m.pagina); fs.push_back (m.motor.master); folha = std::make_unique<PainelRotas> (m, fs, *this); } if (folha) addAndMakeVisible (*folha);
+        if (canal < 0 && modo == 3) { auto fs = daPagina (m.pagina); fs.push_back (m.motor.master); folha = criarPatch (m, *this, abaRotas, fs); } if (folha) addAndMakeVisible (*folha);
         if (canal >= 0) { painel = std::make_unique<PainelCanal> (m, m.motor.achar (canal), *this); addAndMakeVisible (*painel); }
         else if (modo == 0) for (auto& f : daPagina (m.pagina)) { cartoes.push_back (std::make_unique<FaixaUI> (m, f, *this)); pista.addAndMakeVisible (*cartoes.back()); if (arr.id == f->id) cartoes.back()->setAlpha (.25f); }
         const char* n[] { "canal", "canal", "canal", "canal", "FX", "grupo", "matriz", "DCA" }; const int vaga = m.pagina < kFixas ? m.livre (m.pagina) : 0;
@@ -772,7 +773,7 @@ public:
         mestre = std::make_unique<FaixaUI> (m, m.motor.master, *this); addAndMakeVisible (*mestre); abas(); resized();
     }
     void refazerDepois() { J::Component::SafePointer<Tela> s (this); J::MessageManager::callAsync ([s] { if (s) s->refazer(); }); }
-    void textos() { for (auto& c : cartoes) c->textos(); if (mestre) mestre->textos(); if (painel) painel->montar(); if (auto* q = dynamic_cast<PainelRotas*> (folha.get())) q->textos(); lado.repaint(); for (auto* a : botoes) a->repaint(); }
+    void textos() { for (auto& c : cartoes) c->textos(); if (mestre) mestre->textos(); if (painel) painel->montar(); if (auto* q = dynamic_cast<FolhaViva*> (folha.get())) q->textos(); lado.repaint(); for (auto* a : botoes) a->repaint(); }
     void avisar (const J::String& t, int ms = 0) { aviso.setText ("  " + t, J::dontSendNotification); aviso.setVisible (true); some = ms ? J::Time::getMillisecondCounter() + (J::uint32) ms : 0; resized(); }
     void atualizar() { timerCallback(); }
     void tirarSolos() { bSolo.onClick(); } J::String nomeAtalho (const Atalho& a, int i) const { return lado.nome (a, i); }
@@ -800,6 +801,8 @@ public:
         if (! plug (i)->inst) return false; if (painel && painel->sel == i && painel->ed) { a = painel->ed->alvo(); return true; } for (auto& j : janelas) if (j->ins == i) { a = j->alvo(); return true; } if (escondida && escondida->ins == i) { a = escondida->alvo(); return true; }
         if (! espelho || espelho->ins != i) { fecharEspelho(); if (plug (i)->inst->getActiveEditor()) return false; espelho = std::make_unique<JanelaPlugin> (m, i, "espelho", Cor::fundo, true); } a = espelho->alvo(); return true;
     }
+    int abaRotas = 0; PainelRotas* rotas() const;
+    void usarPatch (const J::String& n) { const auto r = m.porPatch (n); textos(); avisar (! r.ok ? U ("Não consegui abrir o patch ") + n + "." : r.aviso.isEmpty() ? "Patch " + n + U (": entradas e saídas trocadas. Cmd+Z volta.") : "Patch " + n + ". " + r.aviso, r.aviso.isEmpty() ? 4000 : 10000); }
     // -------- MASTER: janela do analisador e saida a parte --------
     void abrirPA() { if (jPA) { jPA->toFront (true); return; } jPA = new JanelaSolta (U ("P.A.: frequências e estéreo"), new PainelPA (m), true); }
     void alternarLado() { auto i = m.lado.i; if (! i) { buscarLado(); return; } if (! plug (i)->inst) { avisar (plug (i)->desc.name + U (" não abriu. Botão direito: tentar de novo."), 5000); return; } for (auto& j : janelas) if (j->ins == i) { if (J::Time::getMillisecondCounter() - j->abriu > 450) { m.sujo = true; fecharSoJanela (i.get()); } return; } abrirPlugin (i, U ("Saída à parte  |  ") + plug (i)->desc.name, Cor::fundo); }
@@ -1033,7 +1036,7 @@ public:
         m.verSom(); passoArrasto(); m.lerNiveis(); if (aposNiveis) aposNiveis(); { const auto t = J::Time::getMillisecondCounter(); m.passoTom (t); if (conta % 2 == 0) m.passoElos (t); }
         if (! m.tomNaoFoi.empty()) { J::StringArray q; for (auto& f : m.todas()) for (auto& i : f->inserts) if (std::find (m.tomNaoFoi.begin(), m.tomNaoFoi.end(), i) != m.tomNaoFoi.end()) q.addIfNotAlreadyThere (U (rotulo (*f).c_str())); m.tomNaoFoi.clear(); if (q.size()) avisar (U ("O tom NÃO mudou em: ") + q.joinIntoString (", ") + ".", 6000); }
         if (conta % 2 == 0) m.analise.passo (m.motor.olho, m.motor.taxa());
-        for (auto& c : cartoes) c->medir(); if (mestre) mestre->medir(); if (painel) painel->medir(); if (auto* q = dynamic_cast<PainelRotas*> (folha.get())) q->medir(); lado.medir(); mudos.medir(); if (conta % 10 == 0) m.motor.refazerSolo(); verSolo();
+        for (auto& c : cartoes) c->medir(); if (mestre) mestre->medir(); if (painel) painel->medir(); if (auto* q = dynamic_cast<FolhaViva*> (folha.get())) q->medir(); lado.medir(); mudos.medir(); if (conta % 10 == 0) m.motor.refazerSolo(); verSolo();
         if (conta % 3 == 0) for (auto* a : botoes) a->repaint();
         if (some && J::Time::getMillisecondCounter() > some) { some = 0; aviso.setVisible (false); resized(); }
         if (m.pend.size() && conta % 2 == 0)             // voltando de uma queda: o som ja passa, os plugins entram um por um
@@ -1065,6 +1068,9 @@ public:
     std::vector<std::unique_ptr<JanelaPlugin>> janelas; std::unique_ptr<Varredura> varre; std::unique_ptr<J::FileChooser> sel; J::uint32 some = 0; int conta = 0; bool avisouDisco = false, aprendia = false, gravava = false;
 };
 
+#include "PainelPatch.h"
+inline std::unique_ptr<J::Component> criarPatch (Mesa& m, Tela& t, int& aba, const std::vector<FaixaPtr>& fs) { return std::make_unique<PainelPatch> (m, t, aba, fs); }
+inline PainelRotas* Tela::rotas() const { auto* q = dynamic_cast<PainelPatch*> (folha.get()); return q ? q->rot.get() : nullptr; }
 inline FaixaUI::FaixaUI (Mesa& me, FaixaPtr x, Tela& t) : m (me), f (std::move (x)), tela (t), basico (*f)
 {
     const bool d = e (Tipo::dca);

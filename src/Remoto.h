@@ -50,7 +50,7 @@ struct Remoto : J::AsyncUpdater
     void guardar() { J::XmlElement e ("REMOTO"); e.setAttribute ("ligado", ligado); e.setAttribute ("porta", porta); e.setAttribute ("senha", senha); e.setAttribute ("chave", chave); gravarSeguro (e, arq()); }
     void por (bool on) { ligado = on; erro.clear(); if (on) erro = rede.ligar (porta, senha, chave); else rede.desligar(); esquecer(); guardar(); }
     void novaSenha() { senha = Rede::sorteio (6, true); chave = Rede::sorteio (40, false); por (ligado); }      // desconecta todos
-    void esquecer() { vendo.clear(); vez.clear(); ant.clear(); fita.clear(); mesa.clear(); geral.clear(); abertos.clear(); }
+    void esquecer() { vendo.clear(); vez.clear(); ant.clear(); fita.clear(); mesa.clear(); geral.clear(); abertos.clear(); vendoP.clear(); patchAnt.clear(); }
 
     void handleAsyncUpdate() override
     {
@@ -110,6 +110,14 @@ struct Remoto : J::AsyncUpdater
             else if (o == "lista") mandarLista (p.cliente);
             else if (o == "foto") mandarFoto (p.cliente, d["id"].toString());
             else if (o == "por" && f && f->tipo != Tipo::dca) { auto k = porId.find (d["id"].toString()); std::shared_ptr<Insert> n; J::String e; if (k == porId.end()) e = U ("Plugin não encontrado neste Mac."); else t.colocarPlugin (f, k->second, e, n); if (n) { t.fotografarEscondido (n); const auto x = contarCanal (*f); auto& a = abertos[p.cliente]; if (a.faixa == i) { a.rack = x; rede.mandar (p.cliente, x); } rede.mandar (p.cliente, "{\"t\":\"posto\",\"u\":" + J::String (n->uid) + "}"); } else aviso (p.cliente, e); }
+            else if (o == "patchVe") { vendoP[p.cliente] = J::Time::getMillisecondCounter(); if ((bool) d["v"]) patchAnt.erase (p.cliente); }
+            else if (o == "patchEnt" && f && f->tipo == Tipo::canal && d["a"].isInt() && d["b"].isInt()) { const int a = d["a"], b = d["b"], q = nomes (true).size(); if (a >= -1 && a < q && b >= -1 && b < q) { m.fez ("patch"); m.motor.definirEntrada (*f, a, a < 0 ? -1 : b); m.sujo = true; tudo = true; } }
+            else if (o == "patchSai" && f && f->tipo != Tipo::canal && f->tipo != Tipo::dca && d["v"].isInt()) { const int a = d["v"]; if (a >= -1 && a < nomes (false).size()) { m.fez ("patch"); f->saidaFis = a; m.sujo = true; tudo = true; } }
+            else if (o == "patchPor") { t.usarPatch (d["n"].toString()); const auto n = d["n"].toString(); aviso (p.cliente, m.patchAtual == n ? "Patch " + n + U (" em uso. Confira os avisos embaixo.") : U ("Não consegui abrir o patch ") + n + "."); tudo = true; }
+            else if (o == "patchSalva") { const auto n = d["n"].toString().trim().substring (0, 60); const bool ja = Mesa::arqPatch (n).existsAsFile(); if (n.isEmpty()) {} else if (ja && n != m.patchAtual) aviso (p.cliente, U ("Já existe um patch com esse nome.")); else aviso (p.cliente, m.salvarPatch (n) ? "Patch salvo: " + n + "." : U ("NÃO consegui salvar o patch.")); }
+            else if (o == "patchSeq" && d["a"].isInt() && d["b"].isInt() && d["e"].isInt()) { std::vector<int> v; for (auto& x : m.motor.faixas) if (x->tipo == Tipo::canal && ! x->oculta && x->id >= (int) d["a"] && x->id <= (int) d["b"]) v.push_back (x->id); m.fez (U ("ligar em sequência")); m.ligarSequencia (v, d["e"], nomes (true).size()); tudo = true; }
+            else if (o == "patchAcha") { if ((bool) d["v"]) m.acharComecar(); else m.achar.on = false; }
+            else if (o == "patchNao") m.acharNao();
             else if (o == "ladoPor") { auto k = porId.find (d["id"].toString()); const auto e = k == porId.end() ? U ("Plugin não encontrado neste Mac.") : t.porLado (k->second); if (e.isNotEmpty()) aviso (p.cliente, e); else rede.mandar (p.cliente, "{\"t\":\"posto\",\"u\":" + J::String (m.lado.i->uid) + "}"); tudo = true; }
             else if (o == "ladoPos") { m.lado.posFader = (bool) d["v"]; m.sujo = true; tudo = true; }
             else if (o == "esp") { olhos[p.cliente] = { i, (int) d["k"], J::Time::getMillisecondCounter() }; }
@@ -160,6 +168,12 @@ struct Remoto : J::AsyncUpdater
         for (auto t2 : { Tipo::fx, Tipo::bus, Tipo::matriz }) for (auto& o : m.motor.faixas) if (o->tipo == t2 && ! o->oculta && m.motor.podeEnviar (f.id, o->id) && ! std::any_of (f.envios.begin(), f.envios.end(), [&] (auto& v) { return v->destino == o->id; })) d << (d.isEmpty() ? "" : ",") << o->id;
         return s + e + "],\"dst\":[" + d + "]}";
     }
+    std::map<int, J::uint32> vendoP; std::map<int, J::String> patchAnt;
+    J::String contarPatch()
+    {
+        auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "patch"); auto* d = m.placa.getCurrentAudioDevice(); o->setProperty ("pl", d ? d->getName() : J::String()); o->setProperty ("at", m.patchAtual); o->setProperty ("mu", m.patchMudou()); J::Array<J::var> ps, av, fx; for (auto& x : m.patches) ps.add (x); for (auto& x : m.avisosPatch()) av.add (x); o->setProperty ("ps", ps); o->setProperty ("av", av);
+        for (auto& f : m.todas()) { if (f->oculta || f->tipo == Tipo::dca) continue; J::Array<J::var> e; e.add (f->id); e.add (f->entradaL.load()); e.add (f->entradaR.load()); e.add (f->saidaFis.load()); e.add (Mesa::batizado (*f) ? 1 : 0); fx.add (e); } o->setProperty ("f", fx); return J::JSON::toString (r, true);
+    }
     J::String contarCanal (const Faixa& f)
     {
         auto* o = new J::DynamicObject(); J::var r (o); o->setProperty ("t", "canal"); o->setProperty ("i", f.id); int s = 0; J::Array<J::var> pl;
@@ -208,6 +222,12 @@ struct Remoto : J::AsyncUpdater
     {
         bater(); if (! ligado) return; auto cs = rede.clientes(); if (cs.empty()) { if (! vendo.empty()) { esquecer(); t.fecharEspelho(); } return; } ++conta;
         for (auto& f : m.todas()) { auto& p = pico[f->id]; p[0] = std::max ({ p[0], f->vis[0], f->vis[1] }); p[1] = std::max ({ p[1], f->vis[2], f->vis[3] }); }
+        if (vendoP.size()) { const auto t2 = J::Time::getMillisecondCounter(); for (auto i = vendoP.begin(); i != vendoP.end();) if (t2 - i->second > 6000) { patchAnt.erase (i->first); i = vendoP.erase (i); } else ++i; }
+        if (vendoP.size() && conta % 3 == 0)
+        {
+            m.verEntradas(); J::String x = "{\"t\":\"pn\",\"e\":["; const int q = std::min (256, nomes (true).size()); for (int i = 0; i < q; ++i) x << (i ? "," : "") << J::jlimit (0, 100, J::roundToInt ((emDb (m.visE[(size_t) i]) + 60) / .6)); x << "],\"a\":[" << (m.achar.on ? 1 : 0) << "," << m.achar.qual << "," << (m.achar.on && m.achar.calma() ? 1 : 0) << "],\"o\":["; bool um = false; for (int i = 0; i < q; ++i) if (m.orfa (i)) { x << (um ? "," : "") << i; um = true; } x << "]}"; for (auto& c : vendoP) rede.mandar (c.first, x);
+            if (conta % 15 == 0) { const auto z = contarPatch(); for (auto& c : vendoP) if (patchAnt[c.first] != z) { patchAnt[c.first] = z; rede.mandar (c.first, z); } }
+        }
         if (conta % 3 == 0) passoOlhos();
         if (conta % 10 == 0 && vendoConf && J::Time::getMillisecondCounter() < vendoConf) if (auto x = contarConf(); x != conf) { conf = x; rede.mandar (0, x); }
         if (conta % 6 == 0) if (auto x = contarFita(); x != fita) { fita = x; rede.mandar (0, x); }

@@ -455,6 +455,55 @@ public:
     }
     bool apagarPronto (const J::String& n) { const bool ok = arqPronto (n).moveToTrash(); lerProntos(); return ok; }
 
+    // -------- patch: quais entradas da placa vao em cada canal e por onde cada coisa sai. Um arquivo por igreja --------
+    static J::File pastaPatches() { return pastaDados().getChildFile ("patches"); } static J::File arqPatch (const J::String& n) { return pastaPatches().getChildFile (J::File::createLegalFileName (n).trim() + ".patch"); }
+    J::StringArray patches; J::String patchAtual; void lerPatches() { patches.clear(); for (auto& f : pastaPatches().findChildFiles (J::File::findFiles, false, "*.patch")) patches.add (f.getFileNameWithoutExtension()); patches.sortNatural(); }
+    std::unique_ptr<J::XmlElement> xmlPatch()
+    {
+        auto x = std::make_unique<J::XmlElement> ("PATCH"); x->setAttribute ("versao", 1); x->setAttribute ("fone", motor.foneFis.load());
+        for (auto& f : todas()) { if (f->tipo == Tipo::dca) continue; auto* e = x->createNewChildElement ("F"); e->setAttribute ("id", f->id); e->setAttribute ("nome", J::String::fromUTF8 (rotulo (*f).c_str())); if (f->tipo == Tipo::canal) { e->setAttribute ("eL", f->entradaL); e->setAttribute ("eR", f->entradaR); } e->setAttribute ("fis", f->saidaFis.load()); if (f->tipo != Tipo::canal) { e->setAttribute ("atraso", J::String (f->atrasoMs.load(), 2)); e->setAttribute ("alinhar", f->alinhar ? 1 : 0); } } x->setAttribute ("n", x->getNumChildElements()); return x;
+    }
+    bool salvarPatch (const J::String& nome)
+    {
+        const auto arq = arqPatch (nome); if (arq.getFileNameWithoutExtension().isEmpty()) return false; auto x = xmlPatch(); if (auto* d = placa.getCurrentAudioDevice()) { x->setAttribute ("placa", d->getName()); x->setAttribute ("entradas", d->getInputChannelNames().size()); x->setAttribute ("saidas", d->getOutputChannelNames().size()); }
+        pastaPatches().createDirectory(); const bool ok = gravarSeguro (*x, arq); if (ok) { patchAtual = arq.getFileNameWithoutExtension(); sujo = true; } lerPatches(); return ok;
+    }
+    static J::String infoPatch (const J::String& n) { auto x = J::parseXML (arqPatch (n)); if (! x) return "arquivo com defeito"; int c = 0; for (auto* e : x->getChildWithTagNameIterator ("F")) c += e->getIntAttribute ("eL", -1) >= 0; const auto p = x->getStringAttribute ("placa"); return (p.isEmpty() ? J::String() : p + ", ") + J::String (c) + " canais com entrada"; }
+    struct Trocado { bool ok = false; J::String aviso; };
+    Trocado porPatch (const J::String& nome)                // so entradas, saidas e delay de saida. Plugins, faders, cenas, nomes e mutes ficam
+    {
+        auto x = J::parseXML (arqPatch (nome)); if (! x || ! x->hasTagName ("PATCH") || x->getNumChildElements() < 1 || x->getNumChildElements() != x->getIntAttribute ("n")) return {}; /* arquivo cortado: nao mexe em nada */ auto U = [] (const char* s) { return J::String::fromUTF8 (s); }; fez ("patch: " + nome); motor.segurar (true); std::set<int> tem; auto* d = placa.getCurrentAudioDevice(); const int ne = d ? d->getInputChannelNames().size() : 256, ns = d ? d->getOutputChannelNames().size() : 256; int foraE = 0, foraS = 0;
+        for (auto* e : x->getChildWithTagNameIterator ("F"))
+        {
+            auto f = motor.achar (e->getIntAttribute ("id")); if (! f || f->tipo == Tipo::dca) continue; tem.insert (f->id); if (f->tipo == Tipo::canal && e->hasAttribute ("eL")) { const int l = J::jlimit (-1, 255, e->getIntAttribute ("eL", -1)), r = J::jlimit (-1, 255, e->getIntAttribute ("eR", -1)); motor.definirEntrada (*f, l, l < 0 ? -1 : r); foraE += std::max (l, r) >= ne; }
+            f->saidaFis = J::jlimit (-1, 254, e->getIntAttribute ("fis", -1)); foraS += f->saidaFis >= ns; if (f->tipo != Tipo::canal) { motor.definirAtraso (*f, (float) e->getDoubleAttribute ("atraso")); motor.definirAlinhar (*f, e->getBoolAttribute ("alinhar")); }
+        }
+        for (auto& f : motor.faixas) if (f->tipo == Tipo::canal && ! tem.count (f->id)) motor.definirEntrada (*f, -1, -1);      // canal criado depois do patch: sem entrada, para nao ficar com a do outro lugar
+        motor.foneFis = J::jlimit (-1, 254, x->getIntAttribute ("fone", -1)); if (motor.foneFis < 0 && motor.master->saidaFis >= 0) motor.limparSolo(); motor.segurar (false); patchAtual = arqPatch (nome).getFileNameWithoutExtension(); sujo = true; Trocado t; t.ok = true; J::StringArray a; const auto p = x->getStringAttribute ("placa"); if (d && p.isNotEmpty() && p != d->getName()) a.add (U ("Este patch foi feito com a placa ") + p + U (" e agora está aberta a ") + d->getName() + ".");
+        if (foraE) a.add (J::String (foraE) + (foraE == 1 ? " canal usa" : " canais usam") + U (" entrada que esta placa não tem.")); if (foraS) a.add (J::String (foraS) + (foraS == 1 ? U (" saída não existe") : U (" saídas não existem")) + " nesta placa."); t.aviso = a.joinIntoString (" "); return t;
+    }
+    bool patchMudou() { if (patchAtual.isEmpty()) return false; auto x = J::parseXML (arqPatch (patchAtual)); if (! x) return true; auto y = xmlPatch(); auto k = [] (const J::XmlElement& z) { J::String s; s << z.getIntAttribute ("fone", -1) << ";"; for (auto* e : z.getChildWithTagNameIterator ("F")) { const int l = e->getIntAttribute ("eL", -1), f = e->getIntAttribute ("fis", -1); if (l >= 0 || f >= 0) s << e->getIntAttribute ("id") << ":" << l << "," << e->getIntAttribute ("eR", -1) << "," << f << "," << J::String (e->getDoubleAttribute ("atraso"), 2) << (e->getBoolAttribute ("alinhar") ? "a;" : ";"); } return s; }; return k (*x) != k (*y); }
+    bool apagarPatch (const J::String& n) { const bool ok = arqPatch (n).moveToTrash() || arqPatch (n).deleteFile(); if (n == patchAtual) { patchAtual.clear(); sujo = true; } lerPatches(); return ok; }
+    bool renomearPatch (const J::String& a, const J::String& b) { const auto z = arqPatch (b); if (b.isEmpty() || z.getFileNameWithoutExtension().isEmpty() || z.existsAsFile() || ! arqPatch (a).moveFileTo (z)) return false; if (a == patchAtual) { patchAtual = z.getFileNameWithoutExtension(); sujo = true; } lerPatches(); return true; }
+    void ligarSequencia (const std::vector<int>& ids, int ent, int total) { motor.segurar (true); for (int id : ids) if (auto f = motor.achar (id); f && f->tipo == Tipo::canal) { const int st = f->entradaR >= 0; if (ent < 0 || ent + st >= total) break; motor.definirEntrada (*f, ent, st ? ent + 1 : -1); ent += 1 + st; } motor.segurar (false); sujo = true; }
+    // medidor de cada entrada da placa: so mede enquanto alguem olha
+    std::array<std::atomic<float>, 256> picoE {}; std::atomic<bool> medeE { false }; J::uint32 tOlhaE = 0; std::array<float, 256> visE {}; std::array<J::uint32, 256> comSom {}, somDe {}; void verEntradas() { tOlhaE = J::Time::getMillisecondCounter(); medeE = true; }
+    struct Achar { bool on = false; J::uint32 t = 0, tq = 0; int qual = -1; std::array<float, 256> base {}, sobe {}; std::set<int> nao; bool calma() const { return J::Time::getMillisecondCounter() - t < 1200; } } achar; void acharComecar() { achar = {}; achar.on = true; achar.t = J::Time::getMillisecondCounter(); achar.base.fill (-60.f); verEntradas(); } void acharNao() { if (achar.qual >= 0) achar.nao.insert (achar.qual); achar.qual = -1; achar.tq = 0; achar.sobe.fill (0.f); }
+    bool orfa (int i) const { return comSom[(size_t) i] && comSom[(size_t) i] - somDe[(size_t) i] > 700 && J::Time::getMillisecondCounter() - comSom[(size_t) i] < 3000; }      // som de verdade, nao um estalo
+    void passoEntradas()
+    {
+        const auto t = J::Time::getMillisecondCounter(); if (! medeE) return; if (t - tOlhaE > 4000) { medeE = false; achar.on = false; visE.fill (0.f); comSom.fill (0); return; }
+        for (size_t i = 0; i < 256; ++i) { const float p = picoE[i].exchange (0.f); visE[i] = std::max (p, visE[i] * .86f); const float db = p > 1e-6f ? 20 * std::log10 (p) : -120.f; if (db > -50) { if (t - comSom[i] > 1500) somDe[i] = t; comSom[i] = t; } if (! achar.on) continue; if (achar.calma()) achar.base[i] = std::max (achar.base[i], db); else if (achar.qual < 0 && ! achar.nao.count ((int) i)) { const float s = db - achar.base[i]; if (s > 12 && db > -45) { achar.sobe[i] = std::max (achar.sobe[i], s); if (! achar.tq) achar.tq = t; } } }
+        if (achar.on && achar.qual < 0 && achar.tq && t - achar.tq > 900) { size_t k = 0; for (size_t i = 1; i < 256; ++i) if (achar.sobe[i] > achar.sobe[k]) k = i; achar.qual = (int) k; }      // espera um instante: o que mais subiu ganha, nao o primeiro vazamento
+    }
+    static bool batizado (const Faixa& f) { return ! f.nome.empty() && f.nome != "CH " + std::to_string (f.id); }      // "CH 29" e nome de fabrica
+    J::StringArray avisosPatch()
+    {
+        auto U = [] (const char* s) { return J::String::fromUTF8 (s); }; J::StringArray v, orf, sem, dup, fora; std::map<int, J::StringArray> uso; auto* d = placa.getCurrentAudioDevice(); const int ne = d ? d->getInputChannelNames().size() : 256; auto junta = [] (J::StringArray a) { const int n = a.size(); if (n > 5) { a.removeRange (5, n); a.add ("mais " + J::String (n - 5)); } return a.joinIntoString (", "); };
+        for (auto& f : motor.faixas) if (f->tipo == Tipo::canal && ! f->oculta) { const auto n = U (rotulo (*f).c_str()); if (f->entradaL < 0) { if (batizado (*f)) sem.add (n); } else { uso[f->entradaL].add (n); if (f->entradaR >= 0) uso[f->entradaR].add (n); if (std::max (f->entradaL, f->entradaR) >= ne) fora.add (n); } } for (int i = 0; i < std::min (256, ne); ++i) if (orfa (i) && ! uso.count (i)) orf.add (J::String (i + 1)); for (auto& [i, a] : uso) if (a.size() > 1) dup.add (J::String (i + 1) + " (" + a.joinIntoString (" e ") + ")");
+        if (fora.size()) v.add (U ("Entrada que a placa não tem: ") + junta (fora)); if (orf.size()) v.add ("Com som e sem canal: " + junta (orf)); if (dup.size()) v.add ("Entrada em dois canais: " + junta (dup)); if (sem.size()) v.add ("Sem entrada: " + junta (sem)); return v;
+    }
+
     // -------- conferencia antes do culto --------
     enum Nota { erro, olhar, info, certo }; struct Ponto { Nota n; J::String t, d; int id = -1; };
     std::map<int, float> confPico; J::uint32 confDe = 0, confAte = 0; float cpuPicoConf = 0;       // so mede enquanto alguem olha
@@ -610,7 +659,7 @@ public:
     std::vector<FaixaPtr> todas() const { auto v = motor.faixas; v.push_back (motor.master); for (auto& d : motor.dca) v.push_back (d); return v; }
     std::unique_ptr<J::XmlElement> paraXml (bool comCenas = false) const
     {
-        auto x = std::make_unique<J::XmlElement> ("MESA"); x->setAttribute ("versao", 2); x->setAttribute ("cru", 1); x->setAttribute ("pagina", pagina); x->setAttribute ("bpm", relogio.bpm.load()); x->setAttribute ("cena", cenaAtual); x->setAttribute ("cenaPlugins", cenaComPlugins); if (motor.foneFis >= 0) x->setAttribute ("fone", motor.foneFis.load()); if (soloPA) x->setAttribute ("noPA", 1);      // o solo em si nunca e salvo: a mesa sempre abre sem solo
+        auto x = std::make_unique<J::XmlElement> ("MESA"); x->setAttribute ("versao", 2); x->setAttribute ("cru", 1); x->setAttribute ("pagina", pagina); x->setAttribute ("bpm", relogio.bpm.load()); x->setAttribute ("cena", cenaAtual); if (patchAtual.isNotEmpty()) x->setAttribute ("patch", patchAtual); x->setAttribute ("cenaPlugins", cenaComPlugins); if (motor.foneFis >= 0) x->setAttribute ("fone", motor.foneFis.load()); if (soloPA) x->setAttribute ("noPA", 1);      // o solo em si nunca e salvo: a mesa sempre abre sem solo
         for (auto& f : todas())
         {
             auto* e = x->createNewChildElement ("FAIXA");
@@ -713,7 +762,7 @@ public:
     void porResto (const J::XmlElement& xr)                 // tempo, atalhos, paginas e ordem
     {
         lerLado (xr);
-        auto* x = &xr; atalhos = {}; soloPA = x->getBoolAttribute ("noPA"); midi.ler (*x); relogio.bpm = x->getDoubleAttribute ("bpm", 120); motor.foneFis = x->getIntAttribute ("fone", -1); cenaComPlugins = x->getBoolAttribute ("cenaPlugins", true);
+        auto* x = &xr; patchAtual = x->getStringAttribute ("patch"); atalhos = {}; soloPA = x->getBoolAttribute ("noPA"); midi.ler (*x); relogio.bpm = x->getDoubleAttribute ("bpm", 120); motor.foneFis = x->getIntAttribute ("fone", -1); cenaComPlugins = x->getBoolAttribute ("cenaPlugins", true);
         for (auto* e : x->getChildWithTagNameIterator ("ATALHO")) { const int k = e->getIntAttribute ("n", -1); if (k < 0 || k > 15) continue; auto& a = atalhos[(size_t) k]; a.nome = e->getStringAttribute ("nome"); a.temCor = e->hasAttribute ("cor"); if (a.temCor) a.cor = J::Colour::fromString (e->getStringAttribute ("cor")); a.tipo = e->getIntAttribute ("tipo"); a.valor = e->getIntAttribute ("valor"); a.raiz = (float) e->getDoubleAttribute ("raiz"); a.esc = (float) e->getDoubleAttribute ("esc"); a.dono = e->getStringAttribute ("dono"); a.txt = e->getStringAttribute ("txt"); for (auto& s : J::StringArray::fromTokens (e->getStringAttribute ("alvos"), false)) a.alvos.push_back (s.getIntValue()); a.tecla = { e->getIntAttribute ("cod", -1), e->getIntAttribute ("mods"), e->getStringAttribute ("tecla") }; }
         cenaAtual = x->getIntAttribute ("cena", -1); if (cenaAtual >= (int) cenas.size()) cenaAtual = -1;
         if (x->getChildByName ("FIXA")) for (auto& v : fixas) v.clear();
@@ -731,7 +780,7 @@ public:
             if (f->tipo != Tipo::canal) continue;
             autotrim.anotar (*f, f->bruto.pegar()); const float e = std::max (f->vis[0], f->vis[1]); if (e >= f->seg || t - f->tSeg > 8000) { f->seg = e; f->tSeg = t; }
         }
-        auto& f = *motor.master; for (int i = 0; i < 2; ++i) { f.vis[i] = f.entrada[i].pegar(); f.vis[2 + i] = f.saidaM[i].pegar(); } passoConf();
+        auto& f = *motor.master; for (int i = 0; i < 2; ++i) { f.vis[i] = f.entrada[i].pegar(); f.vis[2 + i] = f.saidaM[i].pegar(); } passoConf(); passoEntradas();
     }
     template <class F> void paraTodos (F fn) { for (auto& f : motor.faixas) for (auto& i : f->inserts) fn (i); for (auto& i : motor.master->inserts) fn (i); if (lado.i) fn (lado.i); }
 
@@ -774,7 +823,8 @@ public:
         if (! certa) return;                               // caiu para outra placa: silencio, nunca microfonia
         const float* e[256] {}; for (int k = 0; k < std::min (ni, nE); ++k) if (mapaE[(size_t) k] < 256) e[mapaE[(size_t) k]] = in[k];
         float* s[256] {}; for (int k = 0; k < std::min (no, nS); ++k) if (mapaS[(size_t) k] < 256) s[mapaS[(size_t) k]] = out[k];
-        gravador.antes (e, 256, n); motor.processar (e, 256, s, 256, n); if (gravador.gravando()) { const int pa = motor.master->saidaFis; gravador.depois (pa >= 0 && pa < 256 ? s[pa] : nullptr, pa >= 0 && pa < 255 ? s[pa + 1] : nullptr, n); } relogio.pos.fetch_add (n, std::memory_order_relaxed);
+        gravador.antes (e, 256, n); if (medeE.load (std::memory_order_relaxed)) for (size_t k = 0; k < 256; ++k) if (e[k]) { const auto q = J::FloatVectorOperations::findMinAndMax (e[k], n); const float p = std::max (std::abs (q.getStart()), std::abs (q.getEnd())); if (p > picoE[k].load (std::memory_order_relaxed)) picoE[k].store (p, std::memory_order_relaxed); }
+        motor.processar (e, 256, s, 256, n); if (gravador.gravando()) { const int pa = motor.master->saidaFis; gravador.depois (pa >= 0 && pa < 256 ? s[pa] : nullptr, pa >= 0 && pa < 255 ? s[pa + 1] : nullptr, n); } relogio.pos.fetch_add (n, std::memory_order_relaxed);
         const float u = (float) ((double) (J::Time::getHighResolutionTicks() - t0) * por); if (u > 1.f) { estouros.fetch_add (1, std::memory_order_relaxed); ocorreu (u, false); } if (u > piorBloco.load (std::memory_order_relaxed)) piorBloco.store (u, std::memory_order_relaxed);
     }
     // -------- diario de falhas: quem pesou, quando e em que situacao --------
