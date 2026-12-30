@@ -260,7 +260,7 @@ public:
     void abrirPlaca()
     {
         if (auto x = J::parseXML (pastaDados().getChildFile ("placa.xml")))
-        { desejada = x->getStringAttribute ("audioOutputDeviceName"); placa.initialise (256, 256, x.get(), false); }
+        { desejada = x->getStringAttribute ("audioOutputDeviceName"); if (desejada.isEmpty()) desejada = x->getStringAttribute ("audioInputDeviceName"); placa.initialise (256, 256, x.get(), false); } else { const J::XmlElement vazio ("DEVICESETUP"); placa.initialise (256, 256, &vazio, false); }      // nada aberto, mas ja pronto para usar todas as entradas da placa que escolherem
         // sem placa escolhida nao abre nada: evita microfonia com microfone e alto-falante do Mac
         placa.addAudioCallback (this); placa.addChangeListener (this); startTimer (2000);
     }
@@ -613,13 +613,14 @@ public:
     std::map<int, float> confPico; J::uint32 confDe = 0, confAte = 0; float cpuPicoConf = 0;       // so mede enquanto alguem olha
     void conferindo (bool recomecar = false) { const auto t = J::Time::getMillisecondCounter(); if (recomecar || ! confAte || t > confAte) { confPico.clear(); confDe = t; cpuPicoConf = 0; } confAte = t + 8000; }
     void passoConf() { if (! confAte || J::Time::getMillisecondCounter() > confAte) return; for (auto& f : motor.faixas) if (f->tipo == Tipo::canal) { auto& p = confPico[f->id]; p = std::max ({ p, f->vis[0], f->vis[1] }); } if (J::Time::getMillisecondCounter() - confDe > 1500) cpuPicoConf = std::max (cpuPicoConf, (float) placa.getCpuUsage()); }
+    enum { irPlaca = 9001, irEntradas, irFalhas };      // pontos que levam a uma janela, e nao a um canal
     std::vector<Ponto> conferir()
     {
         std::vector<Ponto> v; auto U = [] (const char* s) { return J::String::fromUTF8 (s); }; auto nome = [&] (const Faixa& f) { return U (rotulo (f).c_str()); }; auto lista = [] (const J::StringArray& a) { J::StringArray b (a); const int n = b.size(); if (n > 10) { b.removeRange (10, n); b.add ("mais " + J::String (n - 10)); } return b.joinIntoString (", "); }; auto diz = [&] (Nota n, const J::String& t, const J::String& d = {}, int id = -1) { v.push_back ({ n, t, d, id }); };
         const auto fechado = [] (const Faixa& f) { return f.fader < .001f; }; auto* d = placa.getCurrentAudioDevice(); const int ne = d ? d->getInputChannelNames().size() : 0, ns = d ? d->getOutputChannelNames().size() : 0;
         // placa
-        if (! d) diz (erro, U ("Nenhuma placa de som"), U ("Ajustes > Placa de som.")); else if (! certa) diz (erro, U ("A placa não é a de sempre: ") + d->getName(), U ("O som está cortado por segurança. Confira o cabo ou o Dante, ou escolha a placa em Ajustes.")); else if (testando) diz (erro, U ("O teste da sessão está rodando"), U ("O P.A. está mudo até ele acabar.")); else if (! temSom) diz (erro, U ("A placa parou de responder: ") + d->getName(), U ("O som não está passando. Confira o cabo ou o Dante."));
-        else { const int b = d->getCurrentBufferSizeSamples(); diz (certo, "Placa: " + d->getName(), J::String (d->getCurrentSampleRate() / 1000, 1) + " kHz, buffer " + J::String (b) + U (". Latência total ") + J::String (latenciaMs(), 1) + " ms."); }
+        if (! d) diz (erro, U ("Nenhuma placa de som"), U ("Clique aqui para escolher."), irPlaca); else if (! certa) diz (erro, U ("A placa não é a de sempre: ") + d->getName(), U ("O som está cortado por segurança. Confira o cabo ou o Dante, ou clique aqui para usar esta."), irPlaca); else if (testando) diz (erro, U ("O teste da sessão está rodando"), U ("O P.A. está mudo até ele acabar.")); else if (! temSom) diz (erro, U ("A placa parou de responder: ") + d->getName(), U ("O som não está passando. Confira o cabo ou o Dante."), irPlaca);
+        else { const int b = d->getCurrentBufferSizeSamples(); diz (certo, "Placa: " + d->getName(), J::String (d->getCurrentSampleRate() / 1000, 1) + " kHz, buffer " + J::String (b) + U (". Latência total ") + J::String (latenciaMs(), 1) + " ms.", irPlaca); }
         // saida
         { auto& f = *motor.master; const int s = f.saidaFis; if (f.mudo) diz (erro, U ("O MASTER está mutado"), {}, 0); if (fechado (f)) diz (erro, U ("O fader do MASTER está fechado"), {}, 0); if (s < 0) diz (erro, U ("O MASTER não sai por nenhuma saída da placa"), {}, 0); else if (d && s >= ns) diz (erro, U ("O MASTER sai pela saída ") + J::String (s + 1) + U (", que esta placa não tem"), U ("Ela tem ") + J::String (ns) + U (" saídas."), 0); if (! f.mudo && ! fechado (f) && s >= 0 && s < ns) diz (certo, "MASTER aberto", U ("Saída ") + J::String (s + 1) + "/" + J::String (s + 2) + ", fader em " + J::String (20 * std::log10 (std::max (1e-6f, f.fader.load())), 1) + " dB."); if (! f.limLig) diz (olhar, U ("O limiter final está desligado"), U ("Ele protege o P.A. de um pico."), 0); }
         if (gravador.tocando()) diz (erro, U ("Uma gravação está tocando"), U ("Os microfones estão fora da mesa. Aperte PLAY para parar."));
@@ -632,7 +633,7 @@ public:
             if (f->mudo) mut.add (nome (*f)); ++ligados; const auto p = confPico.count (f->id) ? confPico[f->id] : 0.f; if (p >= .004f) ++com; else { semSom.add (nome (*f)); if (id2 < 0) id2 = f->id; } if (p > .97f) { estoura.add (nome (*f)); if (id3 < 0) id3 = f->id; }
         }
         if (naoTem.size()) diz (erro, U ("Entrada que esta placa não tem: ") + lista (naoTem), U ("Ela tem ") + J::String (ne) + U (" entradas. Esses canais ficam mudos."), id1); if (estoura.size()) diz (erro, U ("Estourando na entrada: ") + lista (estoura), U ("Baixe o ganho na mesa. O trim daqui não resolve."), id3); if (dupla.size()) diz (olhar, "Dois canais na mesma entrada: " + lista (dupla), {}, id4);
-        if (! ligados && naoTem.isEmpty()) diz (erro, U ("Nenhum canal tem entrada"), U ("Escolha as entradas na página Rotas.")); else if (ligados && d) { if (semSom.size()) diz (olhar, "Ainda sem som: " + lista (semSom), J::String (com) + " de " + J::String (ligados) + (jaDeu ? U (" canais já deram som. Toque ou fale em cada um: ele sai desta lista na hora.") : J::String (" canais. Ouvindo...")), id2); else diz (certo, U ("Todos os canais com entrada deram som"), J::String (ligados) + (ligados == 1 ? " canal." : " canais.")); }
+        if (! ligados && naoTem.isEmpty()) diz (erro, U ("Nenhum canal tem entrada"), U ("Clique aqui para escolher as entradas."), irEntradas); else if (ligados && d) { if (semSom.size()) diz (olhar, "Ainda sem som: " + lista (semSom), J::String (com) + " de " + J::String (ligados) + (jaDeu ? U (" canais já deram som. Toque ou fale em cada um: ele sai desta lista na hora.") : J::String (" canais. Ouvindo...")), id2); else diz (certo, U ("Todos os canais com entrada deram som"), J::String (ligados) + (ligados == 1 ? " canal." : " canais.")); }
         // caminho
         { J::StringArray s, z; int a = -1, b = -1; std::set<int> usa; for (auto& f : motor.faixas) if (f->tipo == Tipo::canal && f->entradaL >= 0) for (int k = f->saida, n = 0; k > 0 && n < 20 && usa.insert (k).second; ++n) { auto q = motor.achar (k); if (! q) break; k = q->saida; } for (int k : usa) if (auto q = motor.achar (k)) { if (q->mudo) { s.add (nome (*q)); if (a < 0) a = k; } else if (fechado (*q)) { z.add (nome (*q)); if (b < 0) b = k; } }
           for (auto& q : motor.dca) if (! q->oculta) { bool tem = false; for (auto& f : motor.faixas) tem |= (f->dcas >> (q->id - 401) & 1u) != 0; if (tem && q->mudo) { s.add ("DCA " + nome (*q)); if (a < 0) a = q->id; } else if (tem && fechado (*q)) { z.add ("DCA " + nome (*q)); if (b < 0) b = q->id; } }
@@ -641,7 +642,7 @@ public:
         { J::StringArray f1, f2; int a = -1, b = -1, n = 0; for (auto& f : todas()) for (auto& i : f->inserts) { ++n; if (! plug (i)->inst) { f1.add (plug (i)->desc.name + " em " + nome (*f)); if (a < 0) a = f->id; } else if (i->falhou) { f2.add (plug (i)->desc.name + " em " + nome (*f)); if (b < 0) b = f->id; } }
           if (pend.size()) diz (olhar, "Abrindo os plugins: faltam " + J::String ((int) pend.size())); else if (f1.size()) diz (erro, U ("Plugin que não abriu: ") + lista (f1), modoSeguro ? U ("O programa abriu em modo seguro, sem plugins. Feche e abra de novo.") : U ("O som passa sem ele."), a); if (f2.size()) diz (erro, "Plugin isolado por defeito: " + lista (f2), U ("Clique na luz dele para religar."), b); if (n && f1.isEmpty() && f2.isEmpty() && pend.empty()) diz (certo, "Plugins abertos", J::String (n) + (n == 1 ? " plugin." : " plugins.")); }
         // folga
-        if (d && temSom) { const int c = J::roundToInt (cpuPicoConf * 100), fa = falhasNoMinuto(); if (c >= 85) diz (erro, "Processador no limite: " + J::String (c) + "%", U ("Aumente o buffer ou deixe plugins inativos.")); else if (c >= 65) diz (olhar, "Processador alto: " + J::String (c) + "%", U ("Com a banda toda tocando pode passar do ponto.")); else diz (certo, "Processador com folga: " + J::String (c) + "%"); if (fa > 0) diz (olhar, J::String (fa) + (fa == 1 ? " falha" : " falhas") + U (" de áudio no último minuto"), U ("Clique em FALHAS, no alto, para ver a causa.")); }
+        if (d && temSom) { const int c = J::roundToInt (cpuPicoConf * 100), fa = falhasNoMinuto(); if (c >= 85) diz (erro, "Processador no limite: " + J::String (c) + "%", U ("Aumente o buffer ou deixe plugins inativos."), irFalhas); else if (c >= 65) diz (olhar, "Processador alto: " + J::String (c) + "%", U ("Com a banda toda tocando pode passar do ponto."), irFalhas); else diz (certo, "Processador com folga: " + J::String (c) + "%"); if (fa > 0) diz (olhar, J::String (fa) + (fa == 1 ? " falha" : " falhas") + U (" de áudio no último minuto"), U ("Clique aqui para ver a causa."), irFalhas); }
         // disco e energia
         { int n = 0; for (auto& f : motor.faixas) if (f->tipo == Tipo::canal && f->entradaL >= 0 && ! semGravar.count (f->id)) ++n; n += gravPA ? 2 : 0; if (n && ! gravador.gravando()) { const double h = gravador.cabe (ondeGravar(), n) / 3600; diz (h < 3 ? olhar : certo, h < .1 ? U ("Sem espaço para gravar") : U ("Espaço para gravar: ") + (h < 1 ? J::String ((int) (h * 60)) + " min" : J::String ((int) h) + " h"), ondeGravar().getFullPathName()); } else if (gravador.gravando()) diz (certo, "Gravando"); }
         if (naoGravou) diz (erro, U ("A sessão não está sendo salva"), U ("O disco recusou o arquivo. Confira o espaço livre.")); if (! naTomada()) diz (olhar, U ("O Mac está na bateria"), U ("Ligue o carregador: na bateria ele fica mais lento."));
@@ -909,11 +910,16 @@ public:
     {
         int k = 0; auto a = d->getActiveInputChannels(); for (int c = 0; c <= a.getHighestBit() && k < 256; ++c) if (a[c]) mapaE[(size_t) k++] = c; nE = k;
         k = 0; auto b = d->getActiveOutputChannels(); for (int c = 0; c <= b.getHighestBit() && k < 256; ++c) if (b[c]) mapaS[(size_t) k++] = c; nS = k;
-        if (ajustandoPlaca && (desejada.isEmpty() || temPlaca (desejada))) desejada = d->getName();      // a placa escolhida sumiu com a janela aberta: nao aceita a troca automatica
+        if (ajustandoPlaca && (aceita || desejada.isEmpty() || temPlaca (desejada))) { desejada = d->getName(); aceita = false; }      // a placa escolhida sumiu com a janela aberta: nao aceita a troca automatica
         certa = desejada.isNotEmpty() && d->getName().contains (desejada);
         caca.sr = d->getCurrentSampleRate(); lado.preparar (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples()); relogio.taxa = d->getCurrentSampleRate(); motor.preparar (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples()); tAntes = 0; { const bool gr = gravador.gravando(), to = gravador.tocando(); if (to) gravPos = gravador.posicao(); gravador.taxa (d->getCurrentSampleRate()); if (gr && ! gravador.gravando()) { retomar = true; msgGrav = J::String::fromUTF8 ("A placa de som mudou no meio da gravação. O que foi gravado está salvo, e a gravação continua sozinha quando a placa voltar."); } if (to && ! gravador.tocando()) msgGrav = J::String::fromUTF8 ("A placa de som mudou e parei de tocar a gravação."); } equipe.comecar (ajudantes(), d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(), d->getWorkgroup());
     }
-    bool temPlaca (const J::String& n) { for (auto* t : placa.getAvailableDeviceTypes()) if (t->getDeviceNames (false).contains (n)) return true; return false; }
+    bool temPlaca (const J::String& n) { for (auto* t : placa.getAvailableDeviceTypes()) if (t->getDeviceNames (false).contains (n) || t->getDeviceNames (true).contains (n)) return true; return false; }
+    // Janela da placa. Se a de sempre ja nao estava ligada quando a janela abriu, o que a pessoa escolher vale.
+    void ajustePlaca (bool on) { ajustandoPlaca = on; aceita = on && (desejada.isEmpty() || ! temPlaca (desejada)); }
+    void aceitarPlaca() { auto* d = placa.getCurrentAudioDevice(); if (! d) return; desejada = d->getName(); certa = true; aceita = false; if (auto x = placa.createStateXml()) gravarSeguro (*x, pastaDados().getChildFile ("placa.xml")); if (aoMudar) aoMudar(); }      // botao "Usar esta placa"
+    J::String placaDeSempre() const { return desejada; }
+    void esquecerPlaca() { desejada = {}; certa = false; aceita = false; }      // so para os testes
     void audioDeviceStopped() override {}
     std::atomic<int> estouros { 0 }, atrasos { 0 }; std::atomic<float> piorBloco { 0.f };      // blocos em que a mesa nao terminou a tempo, e o mais demorado (1 = todo o tempo do bloco); atrasos: o Mac chamou tarde
     struct Ocorrencia { J::int64 quando = 0; float carga = 0, uso = 0; int uid = 0; bool sistema = false; };
@@ -970,7 +976,7 @@ public:
 private:
     void changeListenerCallback (J::ChangeBroadcaster*) override
     {
-        if (ajustandoPlaca && placa.getCurrentAudioDevice() && certa) desejada = placa.getAudioDeviceSetup().outputDeviceName;
+        if (ajustandoPlaca && placa.getCurrentAudioDevice() && certa) { const auto q = placa.getAudioDeviceSetup(); desejada = q.outputDeviceName.isNotEmpty() ? q.outputDeviceName : q.inputDeviceName; }
         if (placa.getCurrentAudioDevice() && certa) if (auto x = placa.createStateXml()) gravarSeguro (*x, pastaDados().getChildFile ("placa.xml"));
         if (aoMudar) aoMudar();
     }
@@ -986,9 +992,9 @@ private:
             for (auto* t : placa.getAvailableDeviceTypes())                 // a placa voltou? reabre sozinho
             {
                 t->scanForDevices();
-                if (t->getDeviceNames (false).contains (desejada))
+                if (t->getDeviceNames (false).contains (desejada) || t->getDeviceNames (true).contains (desejada))
                 { if (auto x = J::parseXML (pastaDados().getChildFile ("placa.xml"))) placa.initialise (256, 256, x.get(), false); break; }
             }
     }
-    public: Midi midi; Gravador gravador; private: std::array<int, 256> mapaE {}, mapaS {}; int nE = 0, nS = 0, ultimaLat = 0; J::String desejada; std::atomic<bool> certa { false };
+    public: Midi midi; Gravador gravador; private: std::array<int, 256> mapaE {}, mapaS {}; int nE = 0, nS = 0, ultimaLat = 0; J::String desejada; bool aceita = false; std::atomic<bool> certa { false };
 };

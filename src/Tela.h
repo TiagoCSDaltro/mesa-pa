@@ -885,7 +885,7 @@ public:
             g.setColour (J::Colours::white.withAlpha (.8f)); g.fillRect (b.getX() + b.getWidth() * J::jlimit (0.f, 1.f, cpuPico / 100.f) - 1, b.getY(), 1.6f, b.getHeight());      // maior uso recente
         }
     }
-    void mouseUp (const J::MouseEvent& e) override { if (e.eventComponent == &aviso) { aviso.setVisible (false); resized(); } else if (visor[3].contains (e.getPosition())) verLatencia(); else if (visor[5].contains (e.getPosition())) { if (jFal) jFal->toFront (true); else jFal = new JanelaSolta (U ("Falhas de áudio"), new PainelFalhas (m), false); } }
+    void mouseUp (const J::MouseEvent& e) override { if (e.eventComponent == &aviso) { aviso.setVisible (false); resized(); } else if (visor[3].contains (e.getPosition())) verLatencia(); else if (visor[5].contains (e.getPosition())) verFalhas(); else if (visor[0].contains (e.getPosition()) || visor[1].contains (e.getPosition()) || visor[2].contains (e.getPosition())) placa(); }
     void verLatencia() { if (jLat) { jLat->toFront (true); return; } J::Component::SafePointer<Tela> s (this); jLat = new JanelaSolta (U ("De onde vem a latência"), new PainelLatencia (m, [s] (int id) { if (s) s->abrirCanal (id); }), true); }
     void resized() override
     {
@@ -931,7 +931,9 @@ private:
     }
 public:
     void fecharConf() { jConf.deleteAndZero(); }
-    void abrirConf() { if (jConf) { jConf->toFront (true); return; } jConf = new JanelaSolta (U ("Conferir antes do culto"), new PainelConf (m, [this] (int id) { if (auto f = m.motor.achar (id); f && ! f->oculta && f->tipo != Tipo::dca) abrirCanal (id); }), true); }
+    void irPonto (int id) { if (id == Mesa::irPlaca) placa(); else if (id == Mesa::irFalhas) verFalhas(); else if (id == Mesa::irEntradas) { abaRotas = 1; irVista (3); } else if (auto f = m.motor.achar (id); f && ! f->oculta) { if (f->tipo == Tipo::dca) { modo = 0; irPara (7); } else abrirCanal (id); } }
+    void verFalhas() { if (jFal) jFal->toFront (true); else jFal = new JanelaSolta (U ("Falhas de áudio"), new PainelFalhas (m), false); }
+    void abrirConf() { if (jConf) { jConf->toFront (true); return; } jConf = new JanelaSolta (U ("Conferir antes do culto"), new PainelConf (m, [this] (int id) { irPonto (id); }), true); }
     J::String porPronto (int id, const J::String& n)
     {
         auto f = m.motor.achar (id); if (! f || f->tipo == Tipo::dca) return {}; if (jBusca) jBusca.deleteAndZero(); for (auto& i : f->inserts) fecharJanela (i.get()); escondida.reset(); m.fez ("canal pronto " + n); const auto r = m.porPronto (id, n); refazerCanal (id);
@@ -1036,10 +1038,19 @@ public:
     }
     void placa()
     {
-        struct Caixa : J::Component
+        struct Caixa : J::Component, J::Timer
         {
-            Mesa& m; J::AudioDeviceSelectorComponent s; Caixa (Mesa& x) : m (x), s (x.placa, 0, 256, 0, 256, false, false, false, false) { m.ajustandoPlaca = true; addAndMakeVisible (s); setSize (560, 600); }
-            ~Caixa() override { m.ajustandoPlaca = false; } void resized() override { s.setBounds (getLocalBounds().reduced (10)); }
+            Mesa& m; J::AudioDeviceSelectorComponent s; Caixa (Mesa& x) : m (x), s (x.placa, 0, 256, 0, 256, false, false, false, false) { m.ajustePlaca (true); addAndMakeVisible (s); addChildComponent (usa); usa.setColour (J::TextButton::buttonColourId, Cor::destaque); usa.setColour (J::TextButton::textColourOffId, J::Colours::white); usa.onClick = [this] { m.aceitarPlaca(); timerCallback(); }; setSize (560, 670); timerCallback(); startTimerHz (4); }
+            ~Caixa() override { m.ajustePlaca (false); } void resized() override { auto r = getLocalBounds().reduced (10); auto a = r.removeFromTop (60); usa.setBounds (a.removeFromRight (150).withSizeKeepingCentre (150, 34)); s.setBounds (r); }
+            J::TextButton usa { "Usar esta placa" }; J::String a, b; J::Colour cor;
+            void timerCallback() override
+            {
+                auto* d = m.placa.getCurrentAudioDevice(); const auto q = m.placa.getAudioDeviceSetup(); const bool corta = d && ! m.placaCerta(); usa.setVisible (corta); J::String x, y; J::Colour c = Cor::ambar;
+                if (! d) { x = U ("Nenhuma placa aberta"); y = U ("Escolha a saída (Output) e a entrada (Input) aqui embaixo."); } else if (corta) { x = U ("Som cortado por segurança"); y = U ("A placa de sempre (") + m.placaDeSempre() + U (") não está aberta. Agora está: ") + d->getName() + "."; c = Cor::verm; }
+                else if (! m.temSom) { x = m.testando ? U ("O teste da sessão está rodando") : U ("Esperando a placa responder…"); y = d->getName(); } else { x = U ("Som passando"); y = U ("Entrada: ") + (q.inputDeviceName.isEmpty() ? U ("nenhuma") : q.inputDeviceName) + U ("   •   Saída: ") + (q.outputDeviceName.isEmpty() ? U ("nenhuma") : q.outputDeviceName); c = Cor::verde; }
+                if (x != a || y != b) { a = x; b = y; cor = c; repaint(); }
+            }
+            void paint (J::Graphics& g) override { auto r = getLocalBounds().reduced (10).removeFromTop (54); g.setColour (Cor::cartao); g.fillRoundedRectangle (r.toFloat(), 5); g.setColour (cor); g.fillRoundedRectangle (r.removeFromLeft (5).toFloat(), 2.5f); r = r.withTrimmedLeft (10).withTrimmedRight (usa.isVisible() ? 160 : 8); g.setColour (Cor::texto); g.setFont (J::FontOptions (15.5f, J::Font::bold)); g.drawText (a, r.removeFromTop (26), J::Justification::bottomLeft, true); g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.5f)); g.drawFittedText (b, r, J::Justification::centredLeft, 2, .8f); }
         };
         if (jPlaca) { jPlaca->toFront (true); return; } jPlaca = new JanelaSolta (U ("Placa de som"), new Caixa (m), false);
     }

@@ -93,6 +93,7 @@ struct Remoto : J::AsyncUpdater
             else if (o == "par" && std::isfinite (v)) { if (auto q = achar (d["u"]); q && plug (q)->inst) { auto& ps = plug (q)->inst->getParameters(); const int k = d["k"].isInt() ? (int) d["k"] : -1; if (k >= 0 && k < ps.size() && ps[k]->isAutomatable()) { ps[k]->setValue ((float) J::jlimit (0.0, 1.0, v)); m.guardarDepois (q, J::Time::getMillisecondCounter()); } } }
             else if (o == "pronto" && f) { const auto n = d["n"].toString(); if (m.prontos.contains (n)) { aviso (p.cliente, t.porPronto (i, n)); tudo = true; } }
             else if (o == "salvaPronto" && f && f->tipo != Tipo::dca) { const auto n = d["n"].toString().trim().substring (0, 60); if (n.isNotEmpty()) { if (Mesa::arqPronto (n).existsAsFile() && ! (bool) d["v"]) aviso (p.cliente, U ("Já existe ") + n + U (". Use outro nome.")); else aviso (p.cliente, t.salvarPronto (i, n)); } }
+            else if (o == "abrePlaca") t.placa();
             else if (o == "confere") { m.conferindo ((bool) d["v"]); vendoConf = J::Time::getMillisecondCounter() + 8000; if ((bool) d["v"]) conf.clear(); }
             else if (o == "rec") { if ((bool) d["v"]) { if (const auto e = t.gravarFita(); e.isNotEmpty()) aviso (p.cliente, e); } else t.pararFita(); }
             else if (o == "toca") { if ((bool) d["v"]) { if (const auto e = t.tocarJa(); e.isNotEmpty()) aviso (p.cliente, e); } else t.tocarFita (false); }

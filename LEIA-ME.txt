@@ -67,6 +67,8 @@ ROTEIRO EM PDF: Cenas > Roteiro do culto > Importar PDF (no Mac ou no iPad). O p
 
 FADERS DE CADA MUSICA: clique com o botao direito na musica (no iPad, aperte e segure) e marque o que ela vai mexer: vozes, instrumentos, grupos, efeitos, matrizes ou DCAs. Quem canta ja vem marcado e pode ser desmarcado. Depois acerte os faders na mesa e aperte Salvar: so os marcados sao guardados. Quando a musica passa, o instrumento ou grupo que ela mexeu volta sozinho para onde estava antes, a nao ser que a proxima tambem use. A voz fica onde esta.
 
+PLACA DE SOM: clique em PLACA, no alto da tela, ou no aviso da conferencia. A entrada e a saida podem ser de placas diferentes. Se a placa de sempre sumir e o Mac trocar sozinho, o som fica cortado por seguranca; na janela da placa aparece o porque e o botao Usar esta placa. O que voce escolher ali vale na hora.
+
 ROTAS: a aba Canais e envios mostra a mesa inteira (canais, efeitos, grupos, matrizes e MASTER). Role com o mouse ou o dedo; os botoes de pagina embaixo pulam para aquela parte.
 
 TROCA SUAVE: ao trocar de musica no roteiro, os volumes deslizam ate o valor novo em 1,5 s (da para escolher de "na hora" a 5 s, no proprio roteiro). Vale tambem para a cena chamada pelo roteiro. Microfone que estava fechado abre em 0,15 s, para nao perder a primeira palavra; quem sai desce devagar. Mexer num fader ou apertar um mute no meio da troca manda na hora.
