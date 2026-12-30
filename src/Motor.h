@@ -203,7 +203,7 @@ struct Faixa
     // so a thread de audio:
     std::vector<float> l = std::vector<float> (kBlocoMax), r = std::vector<float> (kBlocoMax);
     std::vector<float> kl = std::vector<float> (kBlocoMax), kr = std::vector<float> (kBlocoMax);      // som que comanda outros plugins
-    float meu = 0.f, lA = 0.f, lAlvo = 0.f, lT = 1.f, lD = 0.f;      // ganho so desta faixa (fader e mute), com a troca suave
+    bool nova = true; float meu = 0.f, lA = 0.f, lAlvo = 0.f, lT = 1.f, lD = 0.f;      // ganho so desta faixa (fader e mute), com a troca suave
     float g = 0.f, pL = 1.f, pR = 1.f; bool calado = false; float gL0 = 0.f, gR0 = 0.f, limG = 1.f; int limSeg = 0, atrAtual = -1;
     Atraso anel; float gTrim = 1.f, gL = 0.f, gR = 0.f, gFone = 0.f; int foneAtual = -1; long long visto = -10;
 };
@@ -589,7 +589,7 @@ private:
     // Mao no fader no meio do caminho: o som vai para a mao. Mute apertado no meio: cala na hora.
     float levar (Faixa& f, int n)
     {
-        const bool eDca = f.tipo == Tipo::dca; int p = f.leva.load (std::memory_order_acquire); if (p == 1) return f.meu; const float alvo = ! eDca && f.mudo.load (rx) ? 0.f : f.fader.load (rx);
+        const bool eDca = f.tipo == Tipo::dca; int p = f.leva.load (std::memory_order_acquire); if (p == 1 && ! f.nova) return f.meu; const float alvo = ! eDca && f.mudo.load (rx) ? 0.f : f.fader.load (rx); if (f.nova) { f.nova = false; f.meu = alvo; f.lT = 1.f; f.leva.compare_exchange_strong (p, 0); return alvo; }      // primeira vez com som: nao ha de onde deslizar
         if (p == 2) { if (! f.leva.compare_exchange_strong (p, 0)) return f.meu; f.lA = f.meu; f.lAlvo = alvo; f.lD = ! eDca && f.meu < .001f ? .15f : f.levaS.load (rx); f.lT = alvo == f.meu || f.lD <= 0.f ? 1.f : 0.f; }
         if (f.lT < 1.f && alvo != f.lAlvo) { if (alvo <= 0.f) f.lT = 1.f; else { f.lA = f.meu; f.lAlvo = alvo; f.lD = .1f; f.lT = 0.f; } }
         if (f.lT < 1.f) { f.lT = std::min (1.f, f.lT + (float) (n / (sr * f.lD))); const float a = std::cbrt (f.lA), x = a + (std::cbrt (alvo) - a) * f.lT; f.meu = f.lT >= 1.f ? alvo : x * x * x; } else f.meu = alvo;
