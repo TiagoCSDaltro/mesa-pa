@@ -4,14 +4,16 @@ struct Midi : J::MidiInputCallback, J::AsyncUpdater
     enum Alvo { fader, mudo, solo, atalho, pan }; enum Tipo { cc, nota, programa };
     struct Mapa { int tipo = cc, canal = 1, num = 0, alvo = fader, id = 0; float ult = -1; bool pego = false; };
     struct Msg { int tipo, canal, num; float v; };
-    std::vector<Mapa> mapas; bool ligado = false, cenaPorPrograma = false; std::unique_ptr<Mapa> aprender; std::function<void (const Msg&)> aoReceber; J::String ultima;
+    std::vector<Mapa> mapas; bool ligado = false, cenaPorPrograma = false; std::set<J::String> fora;      // fora: aparelhos que sao da superficie de faders
+    std::unique_ptr<Mapa> aprender; std::function<void (const Msg&)> aoReceber; J::String ultima;
     ~Midi() override { cancelPendingUpdate(); abertas.clear(); }
     void por (bool s) { ligado = s; if (! s) abertas.clear(); else procurar(); }
     void procurar()                                  // liga sozinho o que for conectado depois
     {
-        if (! ligado) return; auto ds = J::MidiInput::getAvailableDevices(); abertas.erase (std::remove_if (abertas.begin(), abertas.end(), [&] (auto& a) { for (auto& d : ds) if (d.identifier == a->getIdentifier()) return false; return true; }), abertas.end());
-        for (auto& d : ds) if (std::none_of (abertas.begin(), abertas.end(), [&] (auto& a) { return a->getIdentifier() == d.identifier; })) if (auto a = J::MidiInput::openDevice (d.identifier, this)) { a->start(); abertas.push_back (std::move (a)); }
+        if (! ligado) return; auto ds = J::MidiInput::getAvailableDevices(); abertas.erase (std::remove_if (abertas.begin(), abertas.end(), [&] (auto& a) { for (auto& d : ds) if (d.identifier == a->getIdentifier() && ! fora.count (d.name)) return false; return true; }), abertas.end());
+        for (auto& d : ds) if (! fora.count (d.name)) if (std::none_of (abertas.begin(), abertas.end(), [&] (auto& a) { return a->getIdentifier() == d.identifier; })) if (auto a = J::MidiInput::openDevice (d.identifier, this)) { a->start(); abertas.push_back (std::move (a)); }
     }
+    void refazer() { if (ligado) procurar(); }
     J::StringArray nomes() const { J::StringArray s; for (auto& a : abertas) s.add (a->getName()); return s; }
     void handleIncomingMidiMessage (J::MidiInput*, const J::MidiMessage& m) override
     {
