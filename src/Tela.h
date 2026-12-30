@@ -770,7 +770,7 @@ public:
         if ((arr.id >= 0 || arrP.i) && ! emMao) for (auto& c : cartoes) if (c && c->f->id == (arrP.i ? arrP.de : arr.id)) { emMao = std::move (c); addAndMakeVisible (*emMao); emMao->setAlpha (0.f); emMao->setBounds (-400, 0, emMao->getWidth(), emMao->getHeight()); break; }      // continua recebendo o mouse durante o arraste
         emMaoAqui = false; cartoes.erase (std::remove (cartoes.begin(), cartoes.end(), nullptr), cartoes.end()); cartoes.clear(); pista.removeAllChildren(); folha.reset(); vista.setVisible (canal < 0 && modo == 0); lado.sel = vista2(); lado.repaint(); for (auto* b : { &bPlug, &bPlaca, &bTema, &bIpad, &bAtual, &bNuc, &bMidi, &bGrav, &bTeste, &bSinal, &bConf }) b->setVisible (modo == 4 && canal < 0);
         if (canal < 0 && modo == 2) folha = criarCenas (m, *this, abaCenas, [this] { return std::make_unique<PainelCenas> (m, [this] (int k) { carregarCena (k); }, [this] (J::String s) { avisar (s, 3000); }, [this] { textos(); }); });
-        if (canal < 0 && modo == 3) { auto fs = daPagina (m.pagina); fs.push_back (m.motor.master); folha = criarPatch (m, *this, abaRotas, fs); } if (folha) addAndMakeVisible (*folha);
+        if (canal < 0 && modo == 3) { auto fs = daPagina (m.pagina); fs.erase (std::remove_if (fs.begin(), fs.end(), [] (auto& f) { return f->tipo == Tipo::dca; }), fs.end()); if (fs.empty()) fs.push_back (m.motor.master); folha = criarPatch (m, *this, abaRotas, fs); } if (folha) addAndMakeVisible (*folha);
         if (canal >= 0) { painel = std::make_unique<PainelCanal> (m, m.motor.achar (canal), *this); addAndMakeVisible (*painel); }
         else if (modo == 0) for (auto& f : daPagina (m.pagina)) { cartoes.push_back (std::make_unique<FaixaUI> (m, f, *this)); pista.addAndMakeVisible (*cartoes.back()); if (arr.id == f->id) cartoes.back()->setAlpha (.25f); }
         const char* n[] { "canal", "canal", "canal", "canal", "FX", "grupo", "matriz", "DCA" }; const int vaga = m.pagina < kFixas ? m.livre (m.pagina) : 0;
@@ -808,7 +808,12 @@ public:
         if (! espelho || espelho->ins != i) { fecharEspelho(); if (plug (i)->inst->getActiveEditor()) return false; espelho = std::make_unique<JanelaPlugin> (m, i, "espelho", Cor::fundo, true); } a = espelho->alvo(); return true;
     }
     void verCaca() { if (! m.caca.mudou.exchange (false)) return; m.sujo = true; decltype (m.caca.novos) v; { const J::ScopedLock g (m.caca.tr); v.swap (m.caca.novos); } if (v.empty()) return; auto& a = v.back(); if (auto f = m.motor.achar (a.id)) { avisoCaca = U ("Microfonia em ") + U (rotulo (*f).c_str()) + ": cortei " + txtHz (a.hz) + " (" + J::String (a.db, 0) + " dB)."; ++nAvisoCaca; avisar (avisoCaca, 5000); } } J::String avisoCaca; int nAvisoCaca = 0;
-    int abaRotas = 0; PainelRotas* rotas() const;
+    int abaRotas = 0, rotasPag = -1, rotasY = 0; PainelRotas* rotas() const;
+    std::vector<FaixaPtr> paraRotas() const      // a mesa inteira; numa pagina sua, os canais dela vem primeiro
+    {
+        std::vector<FaixaPtr> v; auto por = [&] (const FaixaPtr& f) { if (f && f->tipo != Tipo::dca && std::find (v.begin(), v.end(), f) == v.end()) v.push_back (f); };
+        if (m.pagina >= kFixas) for (auto& f : daPagina (m.pagina)) if (f->tipo != Tipo::master) por (f); for (int p = 0; p < 7; ++p) for (auto& f : daPagina (p)) por (f); por (m.motor.master); return v;
+    }
     void usarPatch (const J::String& n) { const auto r = m.porPatch (n); textos(); avisar (! r.ok ? U ("Não consegui abrir o patch ") + n + "." : r.aviso.isEmpty() ? "Patch " + n + U (": entradas e saídas trocadas. Cmd+Z volta.") : "Patch " + n + ". " + r.aviso, r.aviso.isEmpty() ? 4000 : 10000); }
     // -------- MASTER: janela do analisador e saida a parte --------
     void abrirPA() { if (jPA) { jPA->toFront (true); return; } jPA = new JanelaSolta (U ("P.A.: frequências e estéreo"), new PainelPA (m), true); }

@@ -161,14 +161,20 @@ struct PainelCenas : J::Component, J::ListBoxModel
     void resized() override { auto r = getLocalBounds(); auto t = r.removeFromTop (36).reduced (0, 2); nova.setBounds (t.removeFromRight (160)); t.removeFromRight (6); volta.setBounds (t.removeFromRight (170)); t.removeFromRight (6); salva.setBounds (t.removeFromRight (118)); t.removeFromRight (6); abre.setBounds (t.removeFromRight (118)); t.removeFromRight (10); ajustes.setBounds (t.removeFromRight (230)); r.removeFromTop (10); r.removeFromBottom (42); lista.setBounds (r); }
 };
 
-struct PainelRotas : J::Component                    // tudo o que entra, sai e e enviado, uma faixa por linha
+struct PainelRotas : J::Component                    // tudo o que entra, sai e e enviado, uma faixa por linha: a mesa inteira, rolando
 {
-    J::Viewport vp; J::Component c; std::vector<std::unique_ptr<FaixaUI>> ls;
-    PainelRotas (Mesa& m, const std::vector<FaixaPtr>& fs, Tela& t) { addAndMakeVisible (vp); vp.setViewedComponent (&c, false); vp.setScrollBarsShown (true, false); for (auto& f : fs) if (f->tipo != Tipo::dca) { ls.push_back (std::make_unique<FaixaUI> (m, f, t)); ls.back()->porEmLinha(); c.addAndMakeVisible (*ls.back()); } }
+    static constexpr int kL = 44; struct Rola : J::Viewport { std::function<void (int)> foi; void visibleAreaChanged (const J::Rectangle<int>& r) override { if (foi) foi (r.getY()); } };
+    J::Component c; Rola vp; std::vector<std::unique_ptr<FaixaUI>> ls; int foco, y0; bool posto = false; std::function<void (int)> rolou;
+    // alvo: faixa que deve aparecer no alto (-1 = continuar em y, onde a pessoa deixou)
+    PainelRotas (Mesa& m, const std::vector<FaixaPtr>& fs, Tela& t, int alvo, int y, std::function<void (int)> f) : foco (alvo), y0 (y), rolou (std::move (f)) { addAndMakeVisible (vp); vp.setViewedComponent (&c, false); vp.setScrollBarsShown (true, false); vp.setScrollBarThickness (12); vp.setSingleStepSizes (16, kL); vp.foi = [this] (int q) { if (posto && rolou) rolou (q); }; for (auto& x : fs) if (x->tipo != Tipo::dca) { ls.push_back (std::make_unique<FaixaUI> (m, x, t)); ls.back()->porEmLinha(); c.addAndMakeVisible (*ls.back()); } }
     void textos() { for (auto& l : ls) l->textos(); }
-    void medir() { for (auto& l : ls) l->medir(); }
+    void medir() { const int a = vp.getViewPositionY() - kL, b = a + vp.getHeight() + 2 * kL; for (auto& l : ls) if (l->getY() >= a && l->getY() <= b) l->medir(); }
     void paint (J::Graphics& g) override { g.setColour (Cor::fraco); g.setFont (J::FontOptions (12.f)); const auto col = FaixaUI::colunas (vp.getMaximumVisibleWidth()); const char* n[] { "Faixa", "Entrada", "Sai para", "Envios (clique para criar, arraste para o nível)", "DCA" }; for (int i = 0; i < 5; ++i) g.drawText (U (n[i]), col[(size_t) i].withY (0).withHeight (26), J::Justification::centredLeft); }
-    void resized() override { vp.setBounds (getLocalBounds().withTrimmedTop (28)); c.setSize (vp.getMaximumVisibleWidth(), (int) ls.size() * 44); for (int i = 0; i < (int) ls.size(); ++i) ls[(size_t) i]->setBounds (0, i * 44, c.getWidth(), 40); }
+    void resized() override
+    {
+        vp.setBounds (getLocalBounds().withTrimmedTop (28)); c.setSize (std::max (1, vp.getWidth() - vp.getScrollBarThickness()), std::max (1, (int) ls.size() * kL)); for (int i = 0; i < (int) ls.size(); ++i) ls[(size_t) i]->setBounds (0, i * kL, c.getWidth(), kL - 4);
+        if (! posto && vp.getHeight() > 0) { int y = y0; for (int i = 0; i < (int) ls.size(); ++i) if (ls[(size_t) i]->f->id == foco) y = i * kL; vp.setViewPosition (0, y); posto = true; if (rolou) rolou (vp.getViewPositionY()); }
+    }
 };
 
 struct MudosDca : J::Component, J::SettableTooltipClient       // mute dos 10 DCAs, sempre a mao no alto da tela

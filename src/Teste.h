@@ -4,12 +4,12 @@ struct TesteSessao : J::Thread
 {
     struct Um { FaixaPtr f; std::shared_ptr<Insert> i; float medio = 0, alto = 0, pior = 0, quieto = 0, ganho = 0; double tela = -1, guarda = -1; int lat = 0; bool ausente = false, falhou = false, mudou = false; };
     struct Mesa1 { int nucleos = 1; float medio = 0, alto = 0, pior = 0; int passou = 0, blocos = 0; bool demais = false; std::map<int, int> quem; };
-    Mesa& m; J::AudioWorkgroup wg; double sr = 48000; int bl = 64; std::vector<Um> v; std::vector<Mesa1> ms; std::atomic<int> feito { 0 }, etapa { 0 }; std::atomic<bool> cancelar { false }; int segundos = 30;
+    Mesa& m; J::AudioWorkgroup wg; double sr = 48000; int bl = 64; std::vector<Um> v; std::vector<Mesa1> ms; std::atomic<int> feito { 0 }, etapa { 0 }; std::atomic<bool> cancelar { false }; int segundos = 30; bool semPlaca = false;
     TesteSessao (Mesa& x) : Thread ("teste da sessao"), m (x) {}
     ~TesteSessao() override { cancelar = true; stopThread (20000); }
     void comecar (int seg)      // na linha da tela, ja sem audio na placa
     {
-        segundos = seg; if (auto* d = m.placa.getCurrentAudioDevice()) { sr = d->getCurrentSampleRate(); bl = std::min (kBlocoMax, d->getCurrentBufferSizeSamples()); wg = d->getWorkgroup(); } m.testando = true; m.placa.removeAudioCallback (&m); m.motor.preparar (sr, bl); v.clear(); ms.clear();
+        segundos = seg; semPlaca = m.placa.getCurrentAudioDevice() == nullptr; if (auto* d = m.placa.getCurrentAudioDevice()) { sr = d->getCurrentSampleRate(); bl = std::min (kBlocoMax, d->getCurrentBufferSizeSamples()); wg = d->getWorkgroup(); } m.testando = true; m.placa.removeAudioCallback (&m); m.motor.preparar (sr, bl); v.clear(); ms.clear();
         for (auto& f : m.todas()) for (auto& i : f->inserts) { Um u; u.f = f; u.i = i; u.ausente = plug (i)->inst == nullptr; u.lat = plug (i)->latencia(); v.push_back (u); } startRealtimeThread (RealtimeOptions().withPriority (9).withMaximumProcessingTimeMs (1000.0 * bl / sr).withPeriodMs (1000.0 * bl / sr)) || startThread (Priority::highest);
     }
     void devolver() { m.testando = false; m.equipe.parar(); m.placa.addAudioCallback (&m); if (! m.placa.getCurrentAudioDevice()) m.motor.preparar (sr, bl); }      // a placa volta a tocar, com a entrada suave de sempre
@@ -47,7 +47,7 @@ struct TesteSessao : J::Thread
     static J::String pc (float x) { return (x < .1f ? J::String (x * 100, 1) : J::String (J::roundToInt (x * 100))) + "%"; }
     std::vector<J::String> problemas() const
     {
-        std::vector<J::String> p; auto nome = [] (const Um& u) { return plug (u.i)->desc.name + " em " + U (rotulo (*u.f).c_str()); };
+        std::vector<J::String> p; if (semPlaca) p.push_back (U ("SEM PLACA: medi com um bloco de exemplo (") + J::String (bl) + U ("), e sem a prioridade que o Mac dá ao áudio. Escolha a placa e o buffer do culto e teste de novo para valer.")); auto nome = [] (const Um& u) { return plug (u.i)->desc.name + " em " + U (rotulo (*u.f).c_str()); };
         for (auto& u : v) { if (u.ausente) p.push_back (U ("NÃO ABRIU: ") + nome (u)); else if (u.falhou) p.push_back (U ("SOM INVÁLIDO: ") + nome (u)); }
         if (ms.size()) { auto& x = ms.front(); if (x.passou) { int k = 0, n = 0; for (auto [a, b] : x.quem) if (b > n) { k = a; n = b; } p.push_back (U ("PASSOU DO TEMPO: ") + J::String (x.passou) + " de " + J::String (x.blocos) + " blocos com " + J::String (x.nucleos) + U (" núcleos. Mais pesado nessas horas: ") + (k ? m.nomeDoPlugin (k) : U ("nenhum plugin"))); } else if (x.alto > .7f) p.push_back (U ("NO LIMITE: a mesa chega a ") + pc (x.alto) + U (" do tempo do bloco. Suba o buffer ou alivie plugins.")); }
         for (auto& u : v) { if (u.ausente || u.falhou) continue; if (u.pior > .5f) p.push_back ("PICO DE PROCESSADOR: " + nome (u) + " chegou a " + pc (u.pior) + " do bloco sozinho"); if (u.quieto > .03f && u.quieto > u.medio * 2.5f) p.push_back (U ("PESA MAIS NO SILÊNCIO: ") + nome (u) + ", de " + pc (u.medio) + " para " + pc (u.quieto)); if (u.guarda > 60) p.push_back (U ("LENTO PARA GUARDAR O AJUSTE: ") + nome (u) + ", " + J::String (J::roundToInt (u.guarda)) + " ms"); if (u.tela > 1500) p.push_back ("TELA LENTA PARA ABRIR: " + nome (u) + ", " + J::String (u.tela / 1000, 1) + " s"); if (u.tela == -2) p.push_back (U ("SEM TELA PRÓPRIA: ") + nome (u)); if (u.mudou) p.push_back (U ("MUDA DE LATÊNCIA TOCANDO: ") + nome (u)); }
