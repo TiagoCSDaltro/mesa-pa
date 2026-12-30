@@ -4,7 +4,7 @@
 struct ListaMarcar : J::Component, J::ListBoxModel, J::TextEditor::Listener    // escolher varios itens, com busca
 {
     struct Item { J::String texto; J::Colour cor; int id; bool on; };
-    std::vector<Item> todos; std::vector<int> ver; std::function<void (std::vector<int>)> mudou; J::TextEditor campo; J::ListBox lista { {}, this }; J::TextButton marca { "Marcar os que aparecem" }, limpa { "Desmarcar todos" }; J::String vazio;
+    std::vector<Item> todos; std::vector<int> ver; std::function<void (std::vector<int>)> mudou; J::TextEditor campo; J::ListBox lista { {}, this }; J::String titulo, dica; J::TextButton marca { "Marcar os que aparecem" }, limpa { "Desmarcar todos" }; J::String vazio;
     ListaMarcar (std::vector<Item> v, J::String semNada, std::function<void (std::vector<int>)> f) : todos (std::move (v)), mudou (std::move (f)), vazio (std::move (semNada))
     {
         for (J::Component* c : { (J::Component*) &campo, (J::Component*) &lista, (J::Component*) &marca, (J::Component*) &limpa }) addAndMakeVisible (c); campo.setFont (J::FontOptions (16.f)); campo.setIndents (8, 7); campo.setTextToShowWhenEmpty (U ("Pesquisar…"), Cor::fraco); campo.addListener (this); lista.setRowHeight (32);
@@ -21,9 +21,10 @@ struct ListaMarcar : J::Component, J::ListBoxModel, J::TextEditor::Listener    /
         J::Rectangle<float> q (24, ((float) h - 17) / 2, 16, 16); g.setColour (i.on ? Cor::destaque : Cor::fosco); if (i.on) g.fillRoundedRectangle (q, 3); else g.drawRoundedRectangle (q, 3, 1.4f); if (i.on) { J::Path p; p.startNewSubPath (q.getX() + 3.5f, q.getCentreY()); p.lineTo (q.getX() + 7, q.getBottom() - 4); p.lineTo (q.getRight() - 3, q.getY() + 4); g.setColour (J::Colours::white); g.strokePath (p, J::PathStrokeType (2)); }
         g.setColour (Cor::texto); g.setFont (J::FontOptions (14.f)); g.drawText (i.texto, 52, 0, w - 60, h - 1, J::Justification::centredLeft, true);
     }
-    void paint (J::Graphics& g) override { g.fillAll (Cor::fundo); }
+    void cabeca (const J::String& t, const J::String& d) { titulo = t; dica = d; setSize (getWidth(), getHeight() + 74); resized(); }
+    void paint (J::Graphics& g) override { g.fillAll (Cor::fundo); if (titulo.isEmpty()) return; g.setColour (Cor::texto); g.setFont (J::FontOptions (17.f, J::Font::bold)); g.drawText (titulo, 12, 8, getWidth() - 24, 24, J::Justification::centredLeft, true); g.setColour (Cor::fraco); g.setFont (J::FontOptions (13.f)); g.drawFittedText (dica, 12, 32, getWidth() - 24, 44, J::Justification::topLeft, 3); }
     void paintOverChildren (J::Graphics& g) override { if (! ver.empty()) return; g.setColour (Cor::fraco); g.setFont (J::FontOptions (14.f)); g.drawFittedText (todos.empty() ? vazio : U ("Nada com esse nome."), lista.getBounds().reduced (20), J::Justification::centred, 3); }
-    void resized() override { auto r = getLocalBounds().reduced (10); campo.setBounds (r.removeFromTop (34)); r.removeFromTop (8); auto b = r.removeFromBottom (32); r.removeFromBottom (8); marca.setBounds (b.removeFromLeft (b.getWidth() / 2 - 3)); b.removeFromLeft (6); limpa.setBounds (b); lista.setBounds (r); }
+    void resized() override { auto r = getLocalBounds().reduced (10); if (titulo.isNotEmpty()) r.removeFromTop (74); campo.setBounds (r.removeFromTop (34)); r.removeFromTop (8); auto b = r.removeFromBottom (32); r.removeFromBottom (8); marca.setBounds (b.removeFromLeft (b.getWidth() / 2 - 3)); b.removeFromLeft (6); limpa.setBounds (b); lista.setBounds (r); }
 };
 
 struct EditorAtalho : J::Component, J::Timer
