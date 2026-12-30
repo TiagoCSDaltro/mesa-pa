@@ -255,6 +255,8 @@ public:
         if (! gravador.gravando() && retomar && certa && placa.getCurrentAudioDevice()) { retomar = false; auto l = J::StringArray::fromLines (arqGravando().loadFileAsString()); if (l[0].isEmpty()) return; const auto e = gravar (l[1] != "0", J::File (l[0])); msgGrav = e.isEmpty() ? J::String::fromUTF8 ("A gravação continuou sozinha, numa pasta nova: ") + gravador.pastaAtual().getFileName() : J::String::fromUTF8 ("A gravação não pôde continuar: ") + e; }
     }
     void guardarAjustes() { J::XmlElement x ("AJUSTES"); x.setAttribute ("nucleos", nucleos); if (pastaGrav.isNotEmpty()) x.setAttribute ("gravacoes", pastaGrav); if (! gravPA) x.setAttribute ("gravarPA", 0); if (! verEsp) x.setAttribute ("verEsp", 0); if (espPlug) x.setAttribute ("espPlug", 1); J::StringArray s; for (int i : semGravar) s.add (J::String (i)); if (s.size()) x.setAttribute ("semGravar", s.joinIntoString (" ")); gravarSeguro (x, arqAjustes()); }
+    static J::File arqControladores() { return pastaDados().getChildFile ("controladores.xml"); }      // o que foi ensinado vale para todas as sessoes
+    void prepararFaders() { superficie.lerPerfis (arqControladores()); superficie.guardarPerfis = [this] { gravarSeguro (*superficie.xmlPerfis(), arqControladores()); }; superficie.querTudo = [this] { return midi.aprender != nullptr; }; superficie.resto = [this] (const J::MidiMessage& x) { midi.handleIncomingMidiMessage (nullptr, x); }; }
     void refazerMidi() { midi.fora = superficie.meus(); midi.refazer(); }
     void porNucleos (int n) { nucleos = n; guardarAjustes(); auto* d = placa.getCurrentAudioDevice(); if (d) equipe.comecar (ajudantes(), d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(), d->getWorkgroup()); }
 

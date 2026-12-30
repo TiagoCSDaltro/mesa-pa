@@ -1,7 +1,7 @@
 // Controle por MIDI: faders, mutes, solos e atalhos aprendidos de qualquer controlador ou da propria mesa digital.
 struct Midi : J::MidiInputCallback, J::AsyncUpdater
 {
-    enum Alvo { fader, mudo, solo, atalho, pan }; enum Tipo { cc, nota, programa };
+    enum Alvo { fader, mudo, solo, atalho, pan }; enum Tipo { cc, nota, programa, dobra };
     struct Mapa { int tipo = cc, canal = 1, num = 0, alvo = fader, id = 0; float ult = -1; bool pego = false; };
     struct Msg { int tipo, canal, num; float v; };
     std::vector<Mapa> mapas; bool ligado = false, cenaPorPrograma = false; std::set<J::String> fora;      // fora: aparelhos que sao da superficie de faders
@@ -17,14 +17,14 @@ struct Midi : J::MidiInputCallback, J::AsyncUpdater
     J::StringArray nomes() const { J::StringArray s; for (auto& a : abertas) s.add (a->getName()); return s; }
     void handleIncomingMidiMessage (J::MidiInput*, const J::MidiMessage& m) override
     {
-        Msg x {}; x.canal = m.getChannel(); if (m.isController()) { x.tipo = cc; x.num = m.getControllerNumber(); x.v = (float) m.getControllerValue() / 127.f; } else if (m.isNoteOnOrOff()) { x.tipo = nota; x.num = m.getNoteNumber(); x.v = m.isNoteOn() ? m.getFloatVelocity() : 0.f; } else if (m.isProgramChange()) { x.tipo = programa; x.num = m.getProgramChangeNumber(); x.v = 1.f; } else return;
+        Msg x {}; x.canal = m.getChannel(); if (m.isController()) { x.tipo = cc; x.num = m.getControllerNumber(); x.v = (float) m.getControllerValue() / 127.f; } else if (m.isNoteOnOrOff()) { x.tipo = nota; x.num = m.getNoteNumber(); x.v = m.isNoteOn() ? m.getFloatVelocity() : 0.f; } else if (m.isProgramChange()) { x.tipo = programa; x.num = m.getProgramChangeNumber(); x.v = 1.f; } else if (m.isPitchWheel()) { x.tipo = dobra; x.num = 0; x.v = m.getPitchWheelValue() >= 16320 ? 1.f : (float) m.getPitchWheelValue() / 16383.f; } else return;
         { const J::ScopedLock l (tr); if (fila.size() < 2048) fila.push_back (x); } triggerAsyncUpdate();
     }
     void handleAsyncUpdate() override { std::vector<Msg> v; { const J::ScopedLock l (tr); v.swap (fila); } for (auto& x : v) receber (x); }
-    static J::String texto (int tipo, int canal, int num) { return (tipo == cc ? "CC " : tipo == nota ? "nota " : "programa ") + J::String (tipo == programa ? num + 1 : num) + ", canal " + J::String (canal); }
+    static J::String texto (int tipo, int canal, int num) { if (tipo == dobra) return "pitch bend, canal " + J::String (canal); return (tipo == cc ? "CC " : tipo == nota ? "nota " : "programa ") + J::String (tipo == programa ? num + 1 : num) + ", canal " + J::String (canal); }
     void receber (const Msg& x)
     {
-        ultima = texto (x.tipo, x.canal, x.num); if (aprender) { if (x.tipo == nota && x.v == 0) return; if ((aprender->alvo == fader || aprender->alvo == pan) && x.tipo != cc) return; auto a = *aprender; aprender.reset(); a.tipo = x.tipo; a.canal = x.canal; a.num = x.num; esquecer (a.alvo, a.id); mapas.erase (std::remove_if (mapas.begin(), mapas.end(), [&] (auto& m) { return m.tipo == a.tipo && m.canal == a.canal && m.num == a.num; }), mapas.end()); mapas.push_back (a); return; }
+        ultima = texto (x.tipo, x.canal, x.num); if (aprender) { if (x.tipo == nota && x.v == 0) return; if ((aprender->alvo == fader || aprender->alvo == pan) && x.tipo != cc && x.tipo != dobra) return; if (aprender->alvo != fader && aprender->alvo != pan && x.tipo == dobra) return; auto a = *aprender; aprender.reset(); a.tipo = x.tipo; a.canal = x.canal; a.num = x.num; esquecer (a.alvo, a.id); mapas.erase (std::remove_if (mapas.begin(), mapas.end(), [&] (auto& m) { return m.tipo == a.tipo && m.canal == a.canal && m.num == a.num; }), mapas.end()); mapas.push_back (a); return; }
         if (aoReceber) aoReceber (x);
     }
     const Mapa* de (int alvo, int id) const { for (auto& m : mapas) if (m.alvo == alvo && m.id == id) return &m; return nullptr; }
